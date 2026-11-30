@@ -42,7 +42,7 @@ export class UIDispatchController {
 
   /**
    * Dispatch a request to a UI endpoint
-   * Similar to callback dispatch but for synchronous UI operations
+   * Dispatches synchronous UI operations to graph endpoints
    */
   @Post("ui/dispatch")
   @ApiOperation({ summary: "Dispatch request to UI endpoint" })

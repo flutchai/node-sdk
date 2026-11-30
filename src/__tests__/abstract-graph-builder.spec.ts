@@ -1,7 +1,7 @@
 /**
  * Tests for AbstractGraphBuilder and UniversalGraphService
  *
- * Strategy: jest.mock heavy deps (fs, NestJS decorators, callback/endpoint modules).
+ * Strategy: jest.mock heavy deps (fs, NestJS decorators, endpoint modules).
  * We test: graphType generation, manifest loading, version validation,
  * config preparation, and UniversalGraphService routing.
  */
@@ -25,11 +25,7 @@ jest.mock("@nestjs/config", () => ({
   })),
 }));
 
-// Mock callback and endpoint modules
-jest.mock("../callbacks", () => ({
-  CallbackRegistry: jest.fn(),
-}));
-
+// Mock endpoint modules
 jest.mock("../agent-ui", () => ({
   EndpointRegistry: jest.fn().mockImplementation(() => ({
     register: jest.fn(),
@@ -57,7 +53,7 @@ class TestGraphBuilder extends AbstractGraphBuilder<"1.0.0"> {
   readonly version = "1.0.0" as const;
 
   constructor() {
-    // Prevent constructor from trying to load manifest or register callbacks
+    // Prevent constructor from trying to load manifest
     (fs.readFileSync as jest.Mock).mockImplementation(() => {
       throw new Error("no manifest");
     });

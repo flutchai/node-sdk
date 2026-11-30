@@ -1,98 +1,40 @@
-import { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { ChatOpenAI } from "@langchain/openai";
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatMistralAI } from "@langchain/mistralai";
+import { ChatOpenAI } from "@langchain/openai";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
 
-/**
- * Supported LLM providers
- */
 export type LLMProvider = "openai" | "anthropic" | "mistral";
 
-/**
- * Configuration for model initialization
- */
-export interface ModelConfig {
-  provider: LLMProvider;
-  model?: string;
-  temperature?: number;
-  maxTokens?: number;
+const KEYS: Record<LLMProvider, string> = {
+  openai: "OPENAI_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  mistral: "MISTRAL_API_KEY",
+};
+
+/** Providers whose API key is set. */
+export function availableProviders(): LLMProvider[] {
+  return (Object.keys(KEYS) as LLMProvider[]).filter(p => process.env[KEYS[p]]);
 }
 
 /**
- * Default models for each provider
+ * The provider's model, or a canned stand-in when its key is not set, so the
+ * example boots and answers without keys.
  */
-const DEFAULT_MODELS: Record<LLMProvider, string> = {
-  openai: "gpt-4o-mini",
-  anthropic: "claude-3-haiku-20240307",
-  mistral: "mistral-small-latest",
-};
-
-/**
- * Factory for creating LLM instances
- */
-export class ModelFactory {
-  /**
-   * Create a chat model based on provider
-   */
-  static createModel(config: ModelConfig): BaseChatModel {
-    const {
-      provider,
-      model = DEFAULT_MODELS[provider],
-      temperature = 0.7,
-      maxTokens = 2048,
-    } = config;
-
-    switch (provider) {
-      case "openai":
-        return new ChatOpenAI({
-          modelName: model,
-          temperature,
-          maxTokens,
-          streaming: true,
-        });
-
-      case "anthropic":
-        return new ChatAnthropic({
-          modelName: model,
-          temperature,
-          maxTokens,
-        }) as unknown as BaseChatModel;
-
-      case "mistral":
-        return new ChatMistralAI({
-          model,
-          temperature,
-          maxTokens,
-        });
-
-      default:
-        throw new Error(`Unsupported provider: ${provider}`);
-    }
+export function createModel(provider: LLMProvider): BaseChatModel {
+  if (!process.env[KEYS[provider]]) {
+    return new FakeListChatModel({
+      responses: [
+        `${KEYS[provider]} is not set, so this is a canned reply instead of ${provider}. Set the key in .env for a model answer.`,
+      ],
+    });
   }
-
-  /**
-   * Get available providers (those with API keys configured)
-   */
-  static getAvailableProviders(): LLMProvider[] {
-    const providers: LLMProvider[] = [];
-
-    if (process.env.OPENAI_API_KEY) {
-      providers.push("openai");
-    }
-    if (process.env.ANTHROPIC_API_KEY) {
-      providers.push("anthropic");
-    }
-    if (process.env.MISTRAL_API_KEY) {
-      providers.push("mistral");
-    }
-
-    return providers;
-  }
-
-  /**
-   * Check if a provider is available
-   */
-  static isProviderAvailable(provider: LLMProvider): boolean {
-    return this.getAvailableProviders().includes(provider);
+  switch (provider) {
+    case "openai":
+      return new ChatOpenAI({ model: "gpt-4o-mini", temperature: 0.7 });
+    case "anthropic":
+      return new ChatAnthropic({ model: "claude-haiku-4-5", maxTokens: 1024 });
+    case "mistral":
+      return new ChatMistralAI({ model: "mistral-small-latest" });
   }
 }

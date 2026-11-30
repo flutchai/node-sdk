@@ -1,14 +1,13 @@
 // packages/sdk/src/external-graph.builder.ts
 import { Inject, Injectable } from "@nestjs/common";
 import { AbstractGraphBuilder } from "./abstract-graph.builder";
-import { CallbackHandler, CallbackRegistry } from "../callbacks";
 import { EndpointRegistry } from "../agent-ui";
 
 /**
- * Graph builder for external invocation with callback and endpoint registration.
+ * Graph builder for external invocation with UI endpoint registration.
  *
- * Use this class when your graph needs to register callbacks and endpoints
- * for external HTTP/webhook invocation (i.e. graph microservices).
+ * Use this class when your graph registers `@Endpoint` handlers
+ * for external HTTP invocation (i.e. graph microservices).
  *
  * For backend in-process graphs that don't need external registration,
  * extend AbstractGraphBuilder directly instead.
@@ -17,26 +16,14 @@ import { EndpointRegistry } from "../agent-ui";
 export abstract class ExternalGraphBuilder<
   V extends string = string,
 > extends AbstractGraphBuilder<V> {
-  @Inject(CallbackRegistry)
-  protected callbackRegistry: CallbackRegistry;
-
   @Inject(EndpointRegistry)
   protected endpointRegistry: EndpointRegistry;
 
   constructor() {
     super();
 
-    // Register callbacks and endpoints after the derived class is fully constructed
+    // Register endpoints after the derived class is fully constructed
     setImmediate(() => {
-      this.logger.debug(
-        `Starting callback registration for ${this.constructor.name}`
-      );
-      this.registerCallbacks().catch(error => {
-        this.logger.error(
-          `Failed to register callbacks in constructor: ${error.message}`
-        );
-      });
-
       this.logger.debug(
         `Starting endpoint registration for ${this.constructor.name}`
       );
@@ -46,74 +33,6 @@ export abstract class ExternalGraphBuilder<
         );
       });
     });
-  }
-
-  /**
-   * Register callbacks from @Callback decorators
-   * This is called automatically after the builder is constructed
-   */
-  protected async registerCallbacks(): Promise<void> {
-    this.logger.log(`CallbackRegistry instance: ${!!this.callbackRegistry}`);
-
-    if (!this.callbackRegistry) {
-      this.logger.error(
-        "CallbackRegistry not injected! This should not happen."
-      );
-      return;
-    }
-
-    try {
-      // Dynamically import decorator utilities to avoid circular dependencies
-      const { getCallbackMetadata } =
-        await import("../callbacks/callback.decorators.js");
-
-      // Get callback metadata from the current class
-      const callbackMetadata = getCallbackMetadata(this.constructor);
-
-      this.logger.log(
-        `Found ${callbackMetadata?.length || 0} callbacks for ${this.constructor.name}`
-      );
-      this.logger.log(
-        `Callback metadata:`,
-        JSON.stringify(callbackMetadata, null, 2)
-      );
-
-      if (!callbackMetadata || callbackMetadata.length === 0) {
-        this.logger.warn(
-          `No callbacks found for ${this.constructor.name}. Check @WithCallbacks decorator.`
-        );
-        return;
-      }
-
-      // Get the full graph type for versioned registration
-      const fullGraphType = this.graphType;
-
-      // Register each callback with version
-      for (const { handler, method } of callbackMetadata) {
-        const callbackMethod = (this as any)[method];
-        if (typeof callbackMethod === "function") {
-          // Create a wrapper that binds the method to this instance
-          const boundCallback: CallbackHandler = async context => {
-            return callbackMethod.call(this, context);
-          };
-
-          // Register with version-specific key
-          this.callbackRegistry.register(handler, boundCallback, fullGraphType);
-
-          this.logger.log(
-            `Registered callback "${handler}" for graph type "${fullGraphType}"`
-          );
-        }
-      }
-
-      this.logger.log(
-        `Registered ${callbackMetadata.length} callbacks for ${this.constructor.name}`
-      );
-    } catch (error) {
-      this.logger.error(
-        `Failed to register callbacks: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
   }
 
   /**
@@ -139,7 +58,6 @@ export abstract class ExternalGraphBuilder<
       const endpointMetadata = getEndpointMetadata(this.constructor);
 
       if (!endpointMetadata || endpointMetadata.length === 0) {
-        // Only log if we expected endpoints (avoid confusing logs for callback-only builders)
         return;
       }
 

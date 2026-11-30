@@ -1,112 +1,67 @@
 import { Injectable } from "@nestjs/common";
 import {
-  ExternalGraphBuilder,
+  AbstractGraphBuilder,
   IGraphRequestPayload,
 } from "@flutchai/flutch-sdk";
 import {
-  StateGraph,
-  START,
-  END,
   Annotation,
+  END,
   MessagesAnnotation,
+  START,
+  StateGraph,
 } from "@langchain/langgraph";
-import { ChatOpenAI } from "@langchain/openai";
-import { HumanMessage, AIMessage, BaseMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
-import { tools } from "./tools";
+import { ChatOpenAI } from "@langchain/openai";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
+import type { AIMessage } from "@langchain/core/messages";
+import { tools } from "./tools.js";
 
 /**
- * Define the state schema for our tool-calling agent
+ * OpenAI with the tools bound when OPENAI_API_KEY is set; otherwise a canned
+ * stand-in that never calls a tool, so the example boots without keys.
  */
+function toolModel() {
+  if (process.env.OPENAI_API_KEY) {
+    return new ChatOpenAI({ model: "gpt-4o-mini", temperature: 0 }).bindTools(
+      tools
+    );
+  }
+  return new FakeListChatModel({
+    responses: [
+      "OPENAI_API_KEY is not set, so this is a canned reply and no tool was called. Set the key in .env to see the agent use its tools.",
+    ],
+  }).bindTools(tools);
+}
+
 const AgentState = Annotation.Root({
   ...MessagesAnnotation.spec,
 });
 
-type AgentStateType = typeof AgentState.State;
-
 /**
- * Tool-calling agent builder
+ * The agent loop: the model answers or asks for tools, the tool node runs
+ * them, and the model sees the results.
  */
 @Injectable()
-export class ToolCallingAgentBuilder extends ExternalGraphBuilder<"1.0.0"> {
+export class ToolCallingAgentBuilder extends AbstractGraphBuilder<"1.0.0"> {
   readonly version = "1.0.0" as const;
 
-  async buildGraph(payload: IGraphRequestPayload): Promise<any> {
-    // Initialize model with tools bound
-    const model = new ChatOpenAI({
-      modelName: "gpt-4o-mini",
-      temperature: 0,
-      streaming: true,
-    }).bindTools(tools);
+  private readonly model = toolModel();
 
-    // Create tool node for executing tools
-    const toolNode = new ToolNode(tools);
-
-    // Function to determine next step
-    const shouldContinue = (state: AgentStateType) => {
-      const lastMessage = state.messages[state.messages.length - 1];
-
-      // If the last message has tool calls, route to tools
-      if (
-        lastMessage &&
-        "tool_calls" in lastMessage &&
-        (lastMessage.tool_calls as unknown[])?.length
-      ) {
-        return "tools";
-      }
-
-      // Otherwise, end
-      return END;
+  async buildGraph(_payload: IGraphRequestPayload) {
+    const model = this.model;
+    const next = (state: typeof AgentState.State) => {
+      const last = state.messages[state.messages.length - 1] as AIMessage;
+      return last?.tool_calls?.length ? "tools" : END;
     };
 
-    const graph = new StateGraph(AgentState)
-      // Agent node - calls the LLM
-      .addNode("agent", async (state: AgentStateType) => {
-        const response = await model.invoke(state.messages);
-        return { messages: [response] };
-      })
-      // Tool node - executes tool calls
-      .addNode("tools", toolNode)
-      // Start with agent
+    return new StateGraph(AgentState)
+      .addNode("agent", async (state: typeof AgentState.State) => ({
+        messages: [await model.invoke(state.messages)],
+      }))
+      .addNode("tools", new ToolNode(tools))
       .addEdge(START, "agent")
-      // After tools, go back to agent
+      .addConditionalEdges("agent", next, ["tools", END])
       .addEdge("tools", "agent")
-      // Conditional routing from agent
-      .addConditionalEdges("agent", shouldContinue);
-
-    return graph.compile();
-  }
-
-  async prepareConfig(payload: IGraphRequestPayload): Promise<any> {
-    const baseConfig = await super.prepareConfig(payload);
-
-    const messageContent = payload.message?.content || "";
-    const humanMessage = new HumanMessage(
-      typeof messageContent === "string"
-        ? messageContent
-        : JSON.stringify(messageContent)
-    );
-
-    // Add history if provided
-    const history: BaseMessage[] = [];
-    if (payload.context?.history) {
-      for (const msg of payload.context.history as Array<{
-        role: string;
-        content: string;
-      }>) {
-        if (msg.role === "user") {
-          history.push(new HumanMessage(msg.content));
-        } else if (msg.role === "assistant") {
-          history.push(new AIMessage(msg.content));
-        }
-      }
-    }
-
-    return {
-      ...baseConfig,
-      input: {
-        messages: [...history, humanMessage],
-      },
-    };
+      .compile();
   }
 }

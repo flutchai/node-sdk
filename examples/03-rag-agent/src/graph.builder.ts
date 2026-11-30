@@ -1,170 +1,110 @@
 import { Injectable } from "@nestjs/common";
 import {
-  ExternalGraphBuilder,
+  AbstractGraphBuilder,
   IGraphRequestPayload,
 } from "@flutchai/flutch-sdk";
-import { StateGraph, START, END, Annotation } from "@langchain/langgraph";
-import { ChatOpenAI, OpenAIEmbeddings } from "@langchain/openai";
+import {
+  Annotation,
+  END,
+  MessagesAnnotation,
+  START,
+  StateGraph,
+} from "@langchain/langgraph";
+import { ChatOpenAI } from "@langchain/openai";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { Document } from "@langchain/core/documents";
 import { HumanMessage } from "@langchain/core/messages";
 
 /**
- * Simple in-memory document store for demonstration
- * In production, you would use a vector database like Pinecone, Weaviate, etc.
+ * OpenAI when OPENAI_API_KEY is set; otherwise a canned stand-in, so the
+ * example boots and answers without keys.
  */
-class SimpleDocumentStore {
-  private documents: Document[] = [];
-  private embeddings: OpenAIEmbeddings;
-
-  constructor() {
-    this.embeddings = new OpenAIEmbeddings({
-      modelName: "text-embedding-3-small",
-    });
-
-    // Add some sample documents
-    this.documents = [
-      new Document({
-        pageContent:
-          "Flutch SDK is a framework for building AI agent microservices with NestJS and LangGraph.",
-        metadata: { source: "docs", topic: "overview" },
-      }),
-      new Document({
-        pageContent:
-          "The ExternalGraphBuilder is the base class for all graph implementations. It provides version management and callback registration.",
-        metadata: { source: "docs", topic: "builders" },
-      }),
-      new Document({
-        pageContent:
-          "UniversalGraphModule.forRoot() sets up REST API endpoints, health checks, callback system, and Prometheus metrics.",
-        metadata: { source: "docs", topic: "module" },
-      }),
-      new Document({
-        pageContent:
-          "Callbacks allow interactive flows where users can make choices that affect the graph execution.",
-        metadata: { source: "docs", topic: "callbacks" },
-      }),
-      new Document({
-        pageContent:
-          "The SDK supports multiple LLM providers: OpenAI, Anthropic, Mistral, Cohere, and Azure OpenAI.",
-        metadata: { source: "docs", topic: "models" },
-      }),
-    ];
+function chatModel(): BaseChatModel {
+  if (process.env.OPENAI_API_KEY) {
+    return new ChatOpenAI({ model: "gpt-4o-mini", temperature: 0.3 });
   }
-
-  /**
-   * Simple keyword-based retrieval
-   * In production, use vector similarity search
-   */
-  async retrieve(query: string, k: number = 3): Promise<Document[]> {
-    const queryLower = query.toLowerCase();
-    const queryWords = queryLower.split(/\s+/);
-
-    // Score documents by keyword overlap
-    const scored = this.documents.map(doc => {
-      const content = doc.pageContent.toLowerCase();
-      let score = 0;
-      for (const word of queryWords) {
-        if (content.includes(word)) {
-          score += 1;
-        }
-      }
-      return { doc, score };
-    });
-
-    // Sort by score and return top k
-    return scored
-      .sort((a, b) => b.score - a.score)
-      .slice(0, k)
-      .map(s => s.doc);
-  }
+  return new FakeListChatModel({
+    responses: [
+      "OPENAI_API_KEY is not set, so this is a canned reply. The retrieve node still ran: see the documents in the graph state.",
+    ],
+  });
 }
 
+const DOCUMENTS = [
+  new Document({
+    pageContent:
+      "The SDK turns a LangGraph.js graph into a NestJS service with /generate, /stream (SSE), /cancel and /health endpoints.",
+  }),
+  new Document({
+    pageContent:
+      "Graph builders extend AbstractGraphBuilder and are Nest providers, so nodes can use injected services.",
+  }),
+  new Document({
+    pageContent:
+      "The checkpointer keeps thread state: Postgres or MongoDB through UniversalGraphModule.forRoot options, in memory otherwise.",
+  }),
+  new Document({
+    pageContent:
+      "Graph versions are declared in forRoot versioning; a request picks one with graphType name::version.",
+  }),
+];
+
 /**
- * Define the state schema for our RAG graph
+ * Keyword overlap stands in for a vector store, so the example needs no
+ * embeddings key. Swap in any LangChain retriever.
  */
+function retrieve(query: string, k = 2): Document[] {
+  const words = query
+    .toLowerCase()
+    .split(/\W+/)
+    .filter(w => w.length > 2);
+  return DOCUMENTS.map(doc => ({
+    doc,
+    score: words.filter(w => doc.pageContent.toLowerCase().includes(w)).length,
+  }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, k)
+    .map(s => s.doc);
+}
+
 const RagState = Annotation.Root({
-  query: Annotation<string>(),
+  ...MessagesAnnotation.spec,
   documents: Annotation<Document[]>(),
-  answer: Annotation<string>(),
 });
 
-type RagStateType = typeof RagState.State;
-
 /**
- * RAG agent builder with retrieval and generation
+ * Retrieve, then answer from the retrieved context.
  */
 @Injectable()
-export class RagAgentBuilder extends ExternalGraphBuilder<"1.0.0"> {
+export class RagAgentBuilder extends AbstractGraphBuilder<"1.0.0"> {
   readonly version = "1.0.0" as const;
 
-  private model: ChatOpenAI;
-  private documentStore: SimpleDocumentStore;
+  private readonly model = chatModel();
 
-  constructor() {
-    super();
-    this.model = new ChatOpenAI({
-      modelName: "gpt-4o-mini",
-      temperature: 0.3, // Lower temperature for more factual responses
-      streaming: true,
-    });
-    this.documentStore = new SimpleDocumentStore();
-  }
-
-  async buildGraph(payload: IGraphRequestPayload): Promise<any> {
+  async buildGraph(_payload: IGraphRequestPayload) {
     const model = this.model;
-    const documentStore = this.documentStore;
+    const question = (state: typeof RagState.State) =>
+      String(state.messages[state.messages.length - 1]?.content ?? "");
 
-    const graph = new StateGraph(RagState)
-      // Retrieve relevant documents
-      .addNode("retrieve", async (state: RagStateType) => {
-        const documents = await documentStore.retrieve(state.query, 3);
-        return { documents };
-      })
-      // Generate answer using retrieved context
-      .addNode("generate", async (state: RagStateType) => {
-        // Format documents as context
+    return new StateGraph(RagState)
+      .addNode("retrieve", async (state: typeof RagState.State) => ({
+        documents: retrieve(question(state)),
+      }))
+      .addNode("answer", async (state: typeof RagState.State) => {
         const context = state.documents
           .map((doc, i) => `[${i + 1}] ${doc.pageContent}`)
-          .join("\n\n");
-
-        // Create the prompt with context
-        const prompt = `Answer the question based on the following context. If the answer cannot be found in the context, say so.
-
-Context:
-${context}
-
-Question: ${state.query}
-
-Answer:`;
-
-        const response = await model.invoke([new HumanMessage(prompt)]);
-        const answer =
-          typeof response.content === "string"
-            ? response.content
-            : JSON.stringify(response.content);
-
-        return { answer };
+          .join("\n");
+        const response = await model.invoke([
+          new HumanMessage(
+            `Answer from the context only. If it is not there, say so.\n\nContext:\n${context}\n\nQuestion: ${question(state)}`
+          ),
+        ]);
+        return { messages: [response] };
       })
-      // Connect nodes
       .addEdge(START, "retrieve")
-      .addEdge("retrieve", "generate")
-      .addEdge("generate", END);
-
-    return graph.compile();
-  }
-
-  async prepareConfig(payload: IGraphRequestPayload): Promise<any> {
-    const baseConfig = await super.prepareConfig(payload);
-
-    const messageContent = payload.message?.content || "";
-    const query =
-      typeof messageContent === "string"
-        ? messageContent
-        : JSON.stringify(messageContent);
-
-    return {
-      ...baseConfig,
-      input: { query, documents: [], answer: "" },
-    };
+      .addEdge("retrieve", "answer")
+      .addEdge("answer", END)
+      .compile();
   }
 }

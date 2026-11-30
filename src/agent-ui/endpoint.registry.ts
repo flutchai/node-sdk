@@ -44,7 +44,7 @@ export interface EndpointDescriptor {
 
 /**
  * Registry for graph UI endpoints
- * Similar to CallbackRegistry but for synchronous data operations without TTL
+ * Registry for synchronous UI data operations (no TTL)
  */
 @Injectable()
 export class EndpointRegistry {

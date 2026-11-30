@@ -1,6 +1,7 @@
 // packages/sdk/src/abstract-graph.builder.ts
 import { Inject, Injectable, Type, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import * as fs from "fs";
 import * as path from "path";
 // Remove dependency on legacy BaseGraphService
 import type {
@@ -9,13 +10,8 @@ import type {
   IGraphService,
 } from ".";
 import type { ThreadCompactionHooks } from "./thread-compaction";
-import { CallbackResult } from "../callbacks";
 import { EndpointRegistry } from "../agent-ui";
-import {
-  isValidSemver,
-  parseCallbackToken as parseCallbackTokenPure,
-  decodeCallbackParams,
-} from "./graph.logic";
+import { isValidSemver } from "./graph.logic";
 
 /**
  * Base context interface for graph execution
@@ -315,9 +311,6 @@ export abstract class AbstractGraphBuilder<V extends string = string> {
     }
 
     try {
-      const fs = require("fs");
-      const path = require("path");
-
       const manifestFullPath = path.resolve(this.manifestPath);
       const manifestContent = fs.readFileSync(manifestFullPath, "utf-8");
       const manifest = JSON.parse(manifestContent) as IGraphManifest;
@@ -664,125 +657,6 @@ export class UniversalGraphService implements IGraphService {
    */
   private unregisterActiveGeneration(requestId: string): void {
     this.activeGenerations.delete(requestId);
-  }
-
-  /**
-   * Execute callback through decorators
-   */
-  async executeCallback(
-    token: string,
-    platform?: string,
-    platformContext?: any
-  ): Promise<CallbackResult> {
-    this.logger.debug(`Executing callback with token: ${token}`);
-
-    try {
-      // Try to find callback among builders through decorators
-      const result = await this.executeCallbackFromDecorators(
-        token,
-        platform,
-        platformContext
-      );
-
-      if (result) {
-        return result;
-      }
-
-      // If not found through decorators, try old system (SmartCallbackRouter)
-      // TODO: integrate with existing callback system if backward compatibility is needed
-
-      return {
-        success: false,
-        error: "Callback handler not found",
-      };
-    } catch (error) {
-      this.logger.error(
-        `Error executing callback: ${error instanceof Error ? error.message : String(error)}`
-      );
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : "Unknown error",
-      };
-    }
-  }
-
-  /**
-   * Execute callback through decorator system
-   */
-  private async executeCallbackFromDecorators(
-    token: string,
-    platform?: string,
-    platformContext?: any
-  ): Promise<CallbackResult | null> {
-    // Import functions for working with decorators
-    const { getCallbackMetadata, findCallbackMethod } =
-      await import("../callbacks/callback.decorators.js");
-
-    // Parse token to extract graph type and handler
-    const { graphType, handler } = this.parseCallbackToken(token);
-
-    // Find builder for this graph type
-    const builder = this.builders.find(b => b.graphType === graphType);
-    if (!builder) {
-      this.logger.warn(`No builder found for graph type: ${graphType}`);
-      return null;
-    }
-
-    // Find callback method in builder
-    const methodName = findCallbackMethod(builder.constructor, handler);
-    if (!methodName || typeof (builder as any)[methodName] !== "function") {
-      this.logger.warn(
-        `No callback method found for handler: ${handler} in ${graphType}`
-      );
-      return null;
-    }
-
-    // Create callback context
-    const context = {
-      userId: platformContext?.userId || "unknown",
-      threadId: platformContext?.threadId,
-      agentId: platformContext?.agentId,
-      params: this.parseCallbackParams(token),
-      platform,
-      metadata: {
-        token,
-        platformContext,
-        graphType,
-        handler,
-      },
-    };
-
-    // Call callback method
-    this.logger.debug(`Executing callback ${handler} on builder ${graphType}`);
-    const result = await (builder as any)[methodName](context);
-
-    return result;
-  }
-
-  /**
-   * Parse callback token to extract information
-   * Expected format: cb_{graphName}_{handler}_{encodedParams}
-   */
-  private parseCallbackToken(token: string): {
-    graphType: string;
-    handler: string;
-  } {
-    const result = parseCallbackTokenPure(token);
-    if (!result) {
-      throw new Error(`Invalid callback token format: ${token}`);
-    }
-    return result;
-  }
-
-  /**
-   * Extract parameters from callback token
-   */
-  private parseCallbackParams(token: string): Record<string, any> {
-    const result = decodeCallbackParams(token);
-    if (Object.keys(result).length === 0 && token.split("_").length >= 4) {
-      this.logger.warn(`Failed to parse callback params from token: ${token}`);
-    }
-    return result;
   }
 
   /**

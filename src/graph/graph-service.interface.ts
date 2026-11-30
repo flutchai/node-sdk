@@ -1,6 +1,5 @@
 // packages/sdk/src/interfaces/graph-service.interface.ts
 import { HumanMessage } from "@langchain/core/messages";
-import { CallbackResult } from "../callbacks/callback.interface";
 import type {
   IAttachment,
   IUsageMetrics,
@@ -49,15 +48,6 @@ export interface IGraphService {
    * Cancel generation
    */
   cancelGeneration(requestId: string): Promise<void>;
-
-  /**
-   * Execute callback
-   */
-  executeCallback(
-    token: string,
-    platform?: string,
-    platformContext?: any
-  ): Promise<CallbackResult>;
 }
 
 /**

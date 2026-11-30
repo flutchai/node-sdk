@@ -2,41 +2,24 @@ import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module.js";
 
-async function bootstrap() {
+async function main() {
   const app = await NestFactory.create(AppModule);
-
-  const port = process.env.PORT || 3000;
+  const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
 
-  console.log(`
-========================================
-  RAG Agent Example is running!
-========================================
+  console.log(`RAG agent on http://localhost:${port}
 
-This example includes a simple in-memory document store
-with information about the Flutch SDK.
-
-Try asking questions like:
-  - "What is Flutch SDK?"
-  - "How do I create a graph builder?"
-  - "What LLM providers are supported?"
-  - "How do callbacks work?"
-
-Example request:
-  curl -X POST http://localhost:${port}/generate \\
-    -H "Content-Type: application/json" \\
-    -d '{
-      "requestId": "req-001",
-      "threadId": "thread-001",
-      "userId": "user-001",
-      "agentId": "agent-001",
-      "graphType": "rag-agent",
-      "graphSettings": { "graphType": "rag-agent::1.0.0" },
-      "message": { "content": "What is Flutch SDK?" }
-    }'
-
-Server is running on: http://localhost:${port}
-  `);
+curl -s -X POST http://localhost:${port}/generate \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "requestId": "req-1",
+    "input": { "messages": [{ "role": "user", "content": "What does the SDK do with a checkpointer?" }] },
+    "config": { "configurable": { "thread_id": "thread-1", "graphSettings": { "graphType": "global.rag" } } }
+  }'
+`);
 }
 
-bootstrap().catch(console.error);
+main().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

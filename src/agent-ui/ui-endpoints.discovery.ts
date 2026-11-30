@@ -3,6 +3,7 @@ import { Injectable, Logger, OnModuleInit, Optional } from "@nestjs/common";
 import { DiscoveryService, MetadataScanner } from "@nestjs/core";
 import { EndpointRegistry } from "./endpoint.registry";
 import {
+  getUIEndpointMethodsMetadata,
   hasUIEndpoints,
   registerUIEndpointsFromClass,
 } from "./endpoint.decorators";
@@ -97,7 +98,6 @@ export class UIEndpointsDiscoveryService implements OnModuleInit {
    * Get count of UI endpoint methods in a class
    */
   private getUIEndpointMethodsCount(metatype: any): number {
-    const { getUIEndpointMethodsMetadata } = require("./endpoint.decorators");
     const methods = getUIEndpointMethodsMetadata(metatype);
     return methods.length;
   }

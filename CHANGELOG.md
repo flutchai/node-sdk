@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.21] - 2026-11-30
+
+### Fixed
+
+- **A fresh install imports again.** Since `@langchain/cohere` 1.1.1 pulls `cohere-ai` 8.3, which no longer exports `cohere-ai/core`, `@flutchai/flutch-sdk` failed on import (ESM and CJS) in every new project; only lockfiles kept old installs working. The Cohere client now gets the SDK's fetch through its `fetch` option, and `cohere-ai` is a direct dependency.
+- **ESM import.** `dist/index.js` imported `Response`, `json` and `urlencoded` from `express` as values, which fails in an ESM project (`does not provide an export named 'Response'`). `Response` is a type import now, and `bootstrap()` sets the body limit with Nest's `useBodyParser`.
+- **Imports the package declared optional.** `prom-client` (callback metrics) and `mongoose` were loaded at import time although they were optional peers. `prom-client` is gone with the callbacks; `mongoose` is loaded only when the MongoDB checkpointer is configured.
+- **Empty answer from a graph without a `text` channel.** `/generate` and the `final` stream event now fall back to the last AI message of the `messages` channel, so a graph on `MessagesAnnotation` answers with its text instead of `""`.
+
+### Added
+
+- **NestJS 12.** Peers accept `@nestjs/common`, `@nestjs/core` and `@nestjs/platform-express` 10, 11 or 12, `@nestjs/config` 3, 4 or 12 and `@nestjs/swagger` 7, 8, 11 or 12.
+- **Package smoke checks in CI.** Every pull request packs the SDK, installs the tarball into a fresh project with NestJS 10, 11 and 12 and imports it from ESM and CJS (`scripts/smoke-install.sh`), and installs and boots every example against it, calling `/health`, `/generate` and `/stream` without API keys (`scripts/smoke-example.sh`).
+
+### Changed
+
+- **Examples rewritten and runnable.** All examples depend on `^0.7.21`, use the real request contract (`{ requestId, input, config: { configurable: { thread_id, graphSettings: { graphType } } } }`) and `global.*` graph types, need no Redis or Docker, and answer with a canned reply when the model's API key is not set.
+- **README rewritten** to the API that exists: `UniversalGraphModule.forRoot`, the request and stream format, what works standalone, and what Flutch adds.
+- `@nestjs/swagger` is a required peer: it was marked optional, but the SDK imports it.
+- `engines.node` is `>=20`.
+
+### Removed (breaking)
+
+- **The callback system.** No production graph used it, and LangGraph's `interrupt()` with `Command({ resume })` covers the same flow on the checkpointer; HTTP support for interrupts is planned for 0.8. Removed: the `POST /callback` endpoint, the `redis` option of `forRoot` and the Redis or in-memory client it created, `@Callback`, `@WithCallbacks`, `CallbackStore`, `CallbackRegistry`, `SmartCallbackRouter`, `UniversalCallbackService`, `CallbackTokenGuard`, `CallbackController`, `CallbackACL`, `CallbackAuditor`, `CallbackMetrics`, `CallbackRateLimiter`, `IdempotencyManager`, `CallbackPatchService`, `TelegramPatchHandler`, `WebPatchHandler`, the `finance` demo callback, the callback types (`CallbackResult`, `CallbackContext`, `CallbackHandler`, ...), `IGraphService.executeCallback`, `UniversalGraphService.executeCallback`, `ExternalGraphBuilder.callbackRegistry` and `registerCallbacks()`, and `parseCallbackToken` / `decodeCallbackParams`. Buttons on the Flutch platform keep working through `cb1.` values handled by the graph.
+- **Subpath exports** (`@flutchai/flutch-sdk/core`, `/callbacks`, `/utils`, ...). They pointed at files the build never produced (#90); import everything from `@flutchai/flutch-sdk`.
+- **Peers the SDK does not use:** `@nestjs/axios`, `@nestjs/mongoose`, `@nestjs/terminus`, `@willsoto/nestjs-prometheus`, `ioredis`, `prom-client`; and `ioredis-mock` from dependencies. The development-mode `ioredis` → `ioredis-mock` require hook in `bootstrap()` is gone.
+
 ## [0.7.20] - 2026-11-24
 
 ### Added

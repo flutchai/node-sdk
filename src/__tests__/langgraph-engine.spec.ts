@@ -1,4 +1,5 @@
 import { LangGraphEngine } from "../engines/langgraph/langgraph-engine";
+import { AIMessage, HumanMessage } from "@langchain/core/messages";
 import {
   EventProcessor,
   StreamAccumulator,
@@ -502,6 +503,29 @@ describe("LangGraphEngine", () => {
         attachments: [],
         metadata: expect.objectContaining({ model: "gpt-4" }),
       });
+    });
+
+    it("answers with the last AI message when the state has no text channel", async () => {
+      const mockGraph = {
+        invoke: jest.fn().mockResolvedValue({
+          messages: [
+            new HumanMessage("hi"),
+            new AIMessage({
+              content: [
+                { type: "text", text: "Hello" },
+                { type: "text", text: " there" },
+              ],
+            }),
+          ],
+        }),
+      };
+
+      const result = await engine.invokeGraph(mockGraph, {
+        input: { messages: [{ role: "user", content: "hi" }] },
+        config: {},
+      });
+
+      expect(result.text).toBe("Hello there");
     });
 
     it("should pass abort signal to invoke config", async () => {
