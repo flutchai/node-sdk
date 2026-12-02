@@ -206,6 +206,33 @@ Pass the same config to `searchTools` that built the model — it names the cata
 
 A `modelId` config reads the model from a catalog: pass your own `ModelConfigFetcher` to `new ModelInitializer(fetcher)`.
 
+### Research with subagents
+
+`runResearch` (or `createResearchTool` for an agent) plans a question, sends collector subagents in parallel with the agent's own tools, reviews what they found (follow-up tasks if something is missing) and writes the answer. Code holds the limits: money and tokens of the whole run, collectors at once and in all, review rounds, tool steps of one collector, time. A limit reached stops new work; the writer has its own reserve to write up what was collected, and when even that is spent the notes come back as they are, with `stopped` saying why.
+
+```typescript
+import { createResearchTool } from "@flutchai/flutch-sdk";
+
+const research = createResearchTool({
+  models: {
+    planner: sonnet,
+    collector: haiku,
+    reviewer: sonnet,
+    writer: sonnet,
+  },
+  tools: [...mcpTools, ...datasetTools],
+  budget: { usd: 1, tokens: 400_000, timeLimitMs: 5 * 60_000 },
+  limits: { maxCollectors: 6, maxParallel: 3, reviewRounds: 1 },
+  pricing: {
+    collector: { input: 1, output: 5 },
+    writer: { input: 3, output: 15 },
+  },
+  onEvent: e => console.log(e.stage, e.id, e.status, e.usd),
+});
+```
+
+Every stage and every collector reports its cost and tokens through `onEvent` and as a `research` custom event of the calling run, so the trace shows where the money went. Tools that report `usage_metadata.total_cost` count toward the budget. Without `pricing` only tokens are counted.
+
 ## Development
 
 ```bash

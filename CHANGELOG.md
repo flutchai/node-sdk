@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Research with subagents: `runResearch` and `createResearchTool` — planner, collector subagents in parallel with the agent's own tools, reviewer with follow-up tasks, writer; budgets per run (USD, tokens, time), collectors at once and in all, review rounds, a model per stage; partial result with `stopped` at a limit; a cost event per stage and subagent.
+
 ## [0.7.21] - 2026-11-30
 
 ### Fixed
