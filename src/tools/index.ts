@@ -20,3 +20,6 @@ export * from "./attachment-summary";
 
 // Tool search: find tools on demand instead of binding all of them
 export * from "./tool-search";
+
+// Big tool results out of the context: saved as tables, read with dataset_query
+export * from "./offload-results";

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `offloadLargeResults`: big tool results out of the model's context. A long list of records is saved as a table (Flutch data service when the run has a tool-context token, else local `@flutchai/datasets`), the model gets columns, row count and 5 rows plus `dataset_query`; other long results are cut keeping start and end. `createResultOffloader`, `withResultOffload`, `offloadedThisRun`, and the `offloadLargeResults` option of `executeToolWithAttachments`.
+
 ## [0.7.21] - 2026-11-30
 
 ### Fixed

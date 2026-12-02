@@ -206,6 +206,39 @@ Pass the same config to `searchTools` that built the model — it names the cata
 
 A `modelId` config reads the model from a catalog: pass your own `ModelConfigFetcher` to `new ModelInitializer(fetcher)`.
 
+### Big tool results out of the context
+
+A tool that returns hundreds of records fills the prompt, and every later step pays for them again. `offloadLargeResults` saves a long list of records as a table and gives the model its columns, row count and first 5 rows, plus `dataset_query` to read the rest with SQL. Any other long result is cut, keeping its start and its end.
+
+```typescript
+import {
+  createResultOffloader,
+  withResultOffload,
+  offloadedThisRun,
+  executeToolWithAttachments,
+} from "@flutchai/flutch-sdk";
+
+const offloader = createResultOffloader({
+  // Local tables with @flutchai/datasets (DuckDB), per tenant and thread:
+  local: { scope: config => config?.configurable?.tenantId },
+});
+
+// A prebuilt ToolNode / createReactAgent: wrap the tools, bind the query tool.
+const tools = [
+  ...withResultOffload(myTools, offloader),
+  ...offloader.queryTools(),
+];
+
+// Your own tools node: the same as an option of executeToolWithAttachments.
+const { toolMessage } = await executeToolWithAttachments({
+  ...params,
+  offloadLargeResults: offloader,
+});
+// Bind offloader.queryTools() for the run once offloadedThisRun(state.messages) is true.
+```
+
+Where the table lives: on the Flutch data service when the run carries a Flutch tool-context token (`configurable.toolContextToken`; set `FLUTCH_DATA_SERVICE_URL`), as a scratch table of that run, readable only by it and gone a day after its last read; else locally with `@flutchai/datasets` when it is installed. With neither, long results are only cut. Defaults: results over 2,500 characters with at least 3 records become tables (`wholeChars`, `minRows`, `previewRows`); other results are cut at 20,000 characters (`maxChars`); `tools` limits it to named tools; `enabled: false` turns it off.
+
 ## Development
 
 ```bash
