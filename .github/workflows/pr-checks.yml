@@ -112,3 +112,70 @@ jobs:
           echo "✅ Build artifacts generated successfully."
           echo "Generated files:"
           ls -la dist/ | head -20
+
+  pack:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "yarn"
+      - run: yarn install --immutable
+      - run: yarn build
+      - name: Pack the SDK as npm publishes it
+        run: |
+          npm pack
+          mv flutchai-flutch-sdk-*.tgz flutch-sdk.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-tarball
+          path: flutch-sdk.tgz
+
+  install-smoke:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        nest: [10, 11, 12]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-tarball
+      - name: Install into a fresh project and import (ESM and CJS)
+        run: scripts/smoke-install.sh flutch-sdk.tgz ${{ matrix.nest }}
+
+  example-smoke:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { example: 01-basic-graph, graph: global.basic }
+          - { example: 02-chat-agent, graph: global.chat }
+          - { example: 03-rag-agent, graph: global.rag }
+          - { example: 04-tool-calling, graph: global.tools }
+          - { example: 06-streaming, graph: global.streaming }
+          - { example: 07-multi-llm, graph: global.multi-llm }
+          - { example: 08-mcp-tools, graph: global.mcp-tools }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-tarball
+      - name: Install, boot, /generate and /stream (no API keys)
+        run: scripts/smoke-example.sh examples/${{ matrix.example }} flutch-sdk.tgz ${{ matrix.graph }}

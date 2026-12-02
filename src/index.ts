@@ -1,7 +1,6 @@
 // packages/sdk/src/index.ts
 
 export * from "./core";
-export * from "./callbacks";
 export * from "./graph";
 export * from "./engines";
 export * from "./agent-ui";
@@ -11,6 +10,7 @@ export * from "./models";
 export * from "./retriever";
 export * from "./utils";
 export * from "./service-discovery";
+export * from "./research";
 export * from "./oauth";
 
 // ===== LEGACY (for backward compatibility) =====

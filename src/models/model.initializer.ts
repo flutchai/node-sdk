@@ -43,14 +43,9 @@ import {
 } from "./model.logic";
 import type { PromptCacheControl } from "./model.logic";
 import type { ChatBedrockConverseInput } from "@langchain/aws";
-import {
-  flutchFetch,
-  flutchMistralHook,
-  wrapCohereFetcher,
-} from "./flutch-context";
+import { flutchFetch, flutchMistralHook } from "./flutch-context";
 import { FlutchChatBedrockConverse } from "./bedrock-chat-model";
 import { FlutchChatAnthropic } from "./anthropic-chat-model";
-import { fetcher as cohereDefaultFetcher } from "cohere-ai/core";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatCohere } from "@langchain/cohere";
 import { CohereRerank } from "@langchain/cohere";
@@ -350,8 +345,8 @@ export class ModelInitializer implements IModelInitializer {
               token,
               baseUrl: routerURL,
               // Inject X-Flutch-* headers from the ALS context on every
-              // outbound request via the wrapped default fetcher.
-              fetcher: wrapCohereFetcher(cohereDefaultFetcher),
+              // outbound request.
+              fetch: flutchFetch,
             }),
           })
         : new ChatCohere({

@@ -1,67 +1,50 @@
 import { Injectable } from "@nestjs/common";
 import {
-  ExternalGraphBuilder,
+  AbstractGraphBuilder,
   IGraphRequestPayload,
+  createStaticMessage,
 } from "@flutchai/flutch-sdk";
-import { StateGraph, START, END, Annotation } from "@langchain/langgraph";
+import {
+  Annotation,
+  END,
+  LangGraphRunnableConfig,
+  MessagesAnnotation,
+  START,
+  StateGraph,
+} from "@langchain/langgraph";
 
-/**
- * Define the state schema for our graph using Annotation
- */
-const GraphState = Annotation.Root({
-  // Input message from user
-  input: Annotation<string>(),
-  // Processed result
-  result: Annotation<string>(),
+const EchoState = Annotation.Root({
+  ...MessagesAnnotation.spec,
 });
 
-type GraphStateType = typeof GraphState.State;
-
 /**
- * Simple graph builder that echoes back the user's message
- * This is the most basic example of using the Flutch SDK
+ * The smallest graph: one node that answers with the user's last message.
+ * No model and no API keys.
  */
 @Injectable()
-export class BasicGraphBuilder extends ExternalGraphBuilder<"1.0.0"> {
+export class BasicGraphBuilder extends AbstractGraphBuilder<"1.0.0"> {
   readonly version = "1.0.0" as const;
 
-  async buildGraph(payload: IGraphRequestPayload): Promise<any> {
-    // Create a simple graph that processes the input
-    const graph = new StateGraph(GraphState)
-      // Add a node that processes the message
-      .addNode("process", async (state: GraphStateType) => {
-        // Simple processing - just format the response
-        const result = `Hello! You said: "${state.input}"`;
-        return { result };
-      })
-      // Connect the nodes
-      .addEdge(START, "process")
-      .addEdge("process", END);
-
-    // Compile the graph
-    const compiled = graph.compile();
-
-    return compiled;
-  }
-
-  /**
-   * Prepare the configuration for graph execution
-   */
-  async prepareConfig(payload: IGraphRequestPayload): Promise<any> {
-    // Get base config from parent
-    const baseConfig = await super.prepareConfig(payload);
-
-    // Extract the message content
-    const messageContent = payload.message?.content || "";
-    const input =
-      typeof messageContent === "string"
-        ? messageContent
-        : JSON.stringify(messageContent);
-
-    return {
-      ...baseConfig,
-      // Add initial state
-      input: { input },
-    };
+  async buildGraph(_payload: IGraphRequestPayload) {
+    return new StateGraph(EchoState)
+      .addNode(
+        "echo",
+        async (
+          state: typeof EchoState.State,
+          config: LangGraphRunnableConfig
+        ) => {
+          const last = state.messages[state.messages.length - 1];
+          const text =
+            typeof last?.content === "string"
+              ? last.content
+              : JSON.stringify(last?.content ?? "");
+          // createStaticMessage also streams the text to /stream clients
+          const reply = await createStaticMessage(`You said: ${text}`, config);
+          return { messages: [reply] };
+        }
+      )
+      .addEdge(START, "echo")
+      .addEdge("echo", END)
+      .compile();
   }
 }

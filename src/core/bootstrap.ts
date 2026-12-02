@@ -1,31 +1,10 @@
 import { NestFactory } from "@nestjs/core";
-import { json, urlencoded } from "express";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Logger, ValidationPipe } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import * as net from "net";
 import * as fs from "fs";
 import * as path from "path";
-
-/**
- * Setup Redis mock for development environment
- * Intercepts ioredis requires and redirects to ioredis-mock
- */
-function setupRedisMock() {
-  if (
-    process.env.NODE_ENV === "development" &&
-    !process.env.KUBERNETES_SERVICE_HOST
-  ) {
-    const Module = require("module");
-    const originalRequire = Module.prototype.require;
-
-    Module.prototype.require = function (...args: any[]) {
-      if (args[0] === "ioredis") {
-        return originalRequire.apply(this, ["ioredis-mock"]);
-      }
-      return originalRequire.apply(this, args);
-    };
-  }
-}
 
 /**
  * Check port availability
@@ -202,10 +181,7 @@ export async function bootstrap(
   AppModule: any,
   options: { port?: number; globalPrefix?: string; bodyLimit?: string } = {}
 ) {
-  // Setup Redis mock for development (must be called before any module imports)
-  setupRedisMock();
-
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const logger = new Logger("Bootstrap");
 
   // A graph's request carries another agent's whole task — fact sheets, the
@@ -213,8 +189,8 @@ export async function bootstrap(
   // refused such requests as PayloadTooLargeError. The limit is an option, or
   // GRAPH_BODY_LIMIT, or 10 MB.
   const bodyLimit = options.bodyLimit || process.env.GRAPH_BODY_LIMIT || "10mb";
-  app.use(json({ limit: bodyLimit }));
-  app.use(urlencoded({ limit: bodyLimit, extended: true }));
+  app.useBodyParser("json", { limit: bodyLimit });
+  app.useBodyParser("urlencoded", { limit: bodyLimit, extended: true });
 
   // Configuration
   const requestedPort =

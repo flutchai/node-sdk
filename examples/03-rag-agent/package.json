@@ -1,24 +1,26 @@
 {
-  "name": "03-rag-agent",
+  "name": "flutch-sdk-example-03-rag-agent",
   "version": "1.0.0",
-  "description": "RAG (Retrieval-Augmented Generation) agent example",
+  "private": true,
+  "description": "Retrieve-then-answer graph with an OpenAI model for @flutchai/flutch-sdk",
   "type": "module",
   "scripts": {
-    "start": "tsx src/main.ts",
-    "build": "tsc"
+    "start": "tsx src/main.ts"
   },
   "dependencies": {
-    "@flutchai/flutch-sdk": "^0.1.20",
-    "@langchain/core": "^1.0.2",
-    "@langchain/langgraph": "^1.0.1",
+    "@flutchai/flutch-sdk": "^0.7.21",
+    "@langchain/core": "^1.1.48",
+    "@langchain/langgraph": "^1.5.1",
     "@langchain/openai": "^1.0.0",
-    "@nestjs/common": "^10.0.0",
-    "@nestjs/core": "^10.0.0",
-    "@nestjs/platform-express": "^10.0.0",
-    "reflect-metadata": "^0.2.0"
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/config": "^4.0.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "@nestjs/swagger": "^11.0.0",
+    "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
-    "tsx": "^4.7.0",
-    "typescript": "^5.1.3"
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
   }
 }

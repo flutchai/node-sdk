@@ -35,6 +35,12 @@ import { ToolMessage } from "@langchain/core/messages";
 import { RunnableConfig } from "@langchain/core/runnables";
 import { IGraphAttachment, McpRuntimeHttpClient } from "../tools";
 import { createGraphAttachment } from "../tools/attachment-summary";
+import {
+  createResultOffloader,
+  OFFLOADED_KWARG,
+  type OffloadLargeResultsOptions,
+  type ResultOffloader,
+} from "../tools/offload-results";
 
 /** Default threshold in characters. Can be overridden per-call or via env. */
 export const DEFAULT_ATTACHMENT_THRESHOLD =
@@ -172,6 +178,13 @@ export interface ExecuteToolWithAttachmentsParams {
    * mcp-runtime so a tool not in the static boot registry can be resolved.
    */
   mcpServers?: Record<string, any>[];
+  /**
+   * Keep big results out of the context as queryable tables instead of in-memory attachments: a long list of
+   * records is saved as a table (Flutch data service or local `@flutchai/datasets`) and the model gets its columns,
+   * row count and first rows; other long results are cut keeping start and end. Bind `offloader.queryTools()` for
+   * the run when `offloadedThisRun(messages)` is true. Pass a `createResultOffloader(...)` to reuse one per graph.
+   */
+  offloadLargeResults?: ResultOffloader | OffloadLargeResultsOptions;
 }
 
 export interface ExecuteToolWithAttachmentsResult {
@@ -254,6 +267,32 @@ export async function executeToolWithAttachments(
     config,
     mcpServers
   );
+
+  // Step 3a: big results as queryable tables
+  if (params.offloadLargeResults) {
+    const offloader =
+      "shape" in params.offloadLargeResults
+        ? (params.offloadLargeResults as ResultOffloader)
+        : createResultOffloader(params.offloadLargeResults);
+    if (offloader.enabled && success) {
+      const shaped = await offloader.shape(
+        toolCall.name,
+        content,
+        argsWithInjection,
+        config
+      );
+      return {
+        toolMessage: new ToolMessage({
+          content: shaped.content,
+          tool_call_id: toolCall.id,
+          name: toolCall.name,
+          ...(shaped.saved
+            ? { additional_kwargs: { [OFFLOADED_KWARG]: shaped.saved } }
+            : {}),
+        }),
+      };
+    }
+  }
 
   // Step 3: Check if result is large and should become attachment
   try {

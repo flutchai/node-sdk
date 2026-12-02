@@ -590,7 +590,7 @@ export class LangGraphEngine implements IGraphEngine {
    */
   private processGraphResult(result: any): any {
     return {
-      text: result.text,
+      text: result.text ?? lastAiText(result.messages),
       attachments: result.attachments,
       metadata: {
         ...result.metadata,
@@ -606,4 +606,28 @@ function isRecursionLimit(error: Error): boolean {
     error.name === "GraphRecursionError" ||
     /Recursion limit of \d+ reached/.test(error.message)
   );
+}
+
+/**
+ * The text of the last AI message in a `messages` channel: the answer of a
+ * graph whose state has no `text` channel, such as one on MessagesAnnotation.
+ */
+function lastAiText(messages: unknown): string | undefined {
+  if (!Array.isArray(messages)) return undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    const type =
+      typeof message?._getType === "function"
+        ? message._getType()
+        : (message?.type ?? message?.role);
+    if (type !== "ai" && type !== "assistant") continue;
+    const content = message.content;
+    if (typeof content === "string") return content;
+    if (Array.isArray(content))
+      return content
+        .map(part => (typeof part === "string" ? part : (part?.text ?? "")))
+        .join("");
+    return undefined;
+  }
+  return undefined;
 }

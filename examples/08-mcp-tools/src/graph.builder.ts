@@ -1,174 +1,91 @@
 import { Injectable } from "@nestjs/common";
 import {
-  ExternalGraphBuilder,
+  AbstractGraphBuilder,
   IGraphRequestPayload,
 } from "@flutchai/flutch-sdk";
 import {
-  StateGraph,
-  START,
-  END,
   Annotation,
+  END,
   MessagesAnnotation,
+  START,
+  StateGraph,
 } from "@langchain/langgraph";
-import { ChatOpenAI } from "@langchain/openai";
-import { HumanMessage, AIMessage, BaseMessage } from "@langchain/core/messages";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
+import { ChatOpenAI } from "@langchain/openai";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
+import type { AIMessage } from "@langchain/core/messages";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 
 /**
- * State for MCP tool agent
+ * A tool shaped like one an MCP server exposes: a name, a description and a
+ * JSON schema. Here it answers locally; in your app the function calls the
+ * MCP server (for example through @langchain/mcp-adapters).
  */
-const AgentState = Annotation.Root({
-  ...MessagesAnnotation.spec,
-});
-
-type AgentStateType = typeof AgentState.State;
-
-/**
- * Mock MCP tool that simulates fetching from MCP Runtime
- * In production, this would call your MCP Runtime service
- */
-function createMockMcpTool(
-  name: string,
-  description: string
-): DynamicStructuredTool {
+function mockMcpTool(name: string, description: string) {
   return new DynamicStructuredTool({
     name,
     description,
     schema: z.object({
       query: z.string().describe("The query or input for the tool"),
     }),
-    func: async ({ query }) => {
-      // Simulate MCP tool execution
-      return JSON.stringify({
+    func: async ({ query }) =>
+      JSON.stringify({
         tool: name,
         query,
-        result: `Mock result from ${name} for query: "${query}"`,
-        timestamp: new Date().toISOString(),
-      });
-    },
+        result: `Mock result for "${query}"`,
+      }),
   });
 }
 
+const TOOLS = [
+  mockMcpTool("search_documents", "Search the documents in the knowledge base"),
+  mockMcpTool("get_user_info", "Get a user by their ID or email"),
+  mockMcpTool("create_ticket", "Create a support ticket"),
+];
+
 /**
- * MCP-enabled agent builder
- * Demonstrates how to integrate MCP tools with the SDK
+ * OpenAI with the tools bound when OPENAI_API_KEY is set; otherwise a canned
+ * stand-in that never calls a tool, so the example boots without keys.
  */
+function toolModel() {
+  if (process.env.OPENAI_API_KEY) {
+    return new ChatOpenAI({ model: "gpt-4o-mini", temperature: 0 }).bindTools(
+      TOOLS
+    );
+  }
+  return new FakeListChatModel({
+    responses: [
+      "OPENAI_API_KEY is not set, so this is a canned reply and no tool was called. Set the key in .env to see the agent use the tools.",
+    ],
+  }).bindTools(TOOLS);
+}
+
+const AgentState = Annotation.Root({
+  ...MessagesAnnotation.spec,
+});
+
 @Injectable()
-export class McpAgentBuilder extends ExternalGraphBuilder<"1.0.0"> {
+export class McpAgentBuilder extends AbstractGraphBuilder<"1.0.0"> {
   readonly version = "1.0.0" as const;
 
-  private tools: DynamicStructuredTool[];
+  private readonly model = toolModel();
 
-  constructor() {
-    super();
-
-    // Create mock MCP tools for demonstration
-    // In production, these would be fetched from MCP Runtime
-    this.tools = [
-      createMockMcpTool(
-        "search_documents",
-        "Search through documents in the knowledge base"
-      ),
-      createMockMcpTool(
-        "get_user_info",
-        "Get information about a user by their ID or email"
-      ),
-      createMockMcpTool(
-        "create_ticket",
-        "Create a support ticket in the ticketing system"
-      ),
-      createMockMcpTool(
-        "send_notification",
-        "Send a notification to a user or channel"
-      ),
-    ];
-  }
-
-  /**
-   * In production, you would fetch tools from MCP Runtime like this:
-   *
-   * async loadMcpTools(toolsConfig: IAgentToolConfig[]): Promise<DynamicStructuredTool[]> {
-   *   const mcpToolFilter = new McpToolFilter();
-   *   return await mcpToolFilter.getFilteredTools(toolsConfig);
-   * }
-   */
-
-  async buildGraph(payload: IGraphRequestPayload): Promise<any> {
-    // Initialize model with tools bound
-    const model = new ChatOpenAI({
-      modelName: "gpt-4o-mini",
-      temperature: 0,
-      streaming: true,
-    }).bindTools(this.tools);
-
-    const toolNode = new ToolNode(this.tools);
-
-    // Determine whether to continue or end
-    const shouldContinue = (state: AgentStateType) => {
-      const lastMessage = state.messages[state.messages.length - 1];
-
-      if (
-        lastMessage &&
-        "tool_calls" in lastMessage &&
-        (lastMessage.tool_calls as unknown[])?.length
-      ) {
-        return "tools";
-      }
-      return END;
+  async buildGraph(_payload: IGraphRequestPayload) {
+    const model = this.model;
+    const next = (state: typeof AgentState.State) => {
+      const last = state.messages[state.messages.length - 1] as AIMessage;
+      return last?.tool_calls?.length ? "tools" : END;
     };
 
-    const graph = new StateGraph(AgentState)
-      .addNode("agent", async (state: AgentStateType) => {
-        const response = await model.invoke(state.messages);
-        return { messages: [response] };
-      })
-      .addNode("tools", toolNode)
+    return new StateGraph(AgentState)
+      .addNode("agent", async (state: typeof AgentState.State) => ({
+        messages: [await model.invoke(state.messages)],
+      }))
+      .addNode("tools", new ToolNode(TOOLS))
       .addEdge(START, "agent")
+      .addConditionalEdges("agent", next, ["tools", END])
       .addEdge("tools", "agent")
-      .addConditionalEdges("agent", shouldContinue);
-
-    return graph.compile();
-  }
-
-  async prepareConfig(payload: IGraphRequestPayload): Promise<any> {
-    const baseConfig = await super.prepareConfig(payload);
-
-    const messageContent = payload.message?.content || "";
-    const humanMessage = new HumanMessage(
-      typeof messageContent === "string"
-        ? messageContent
-        : JSON.stringify(messageContent)
-    );
-
-    // History support
-    const history: BaseMessage[] = [];
-    if (payload.context?.history) {
-      for (const msg of payload.context.history as Array<{
-        role: string;
-        content: string;
-      }>) {
-        if (msg.role === "user") {
-          history.push(new HumanMessage(msg.content));
-        } else if (msg.role === "assistant") {
-          history.push(new AIMessage(msg.content));
-        }
-      }
-    }
-
-    return {
-      ...baseConfig,
-      input: {
-        messages: [...history, humanMessage],
-      },
-    };
-  }
-
-  /**
-   * Get list of available tools
-   */
-  getAvailableTools(): string[] {
-    return this.tools.map(t => t.name);
+      .compile();
   }
 }

@@ -2,51 +2,24 @@ import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module.js";
 
-async function bootstrap() {
+async function main() {
   const app = await NestFactory.create(AppModule);
-
-  const port = process.env.PORT || 3000;
+  const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
 
-  console.log(`
-========================================
-  Chat Agent Example is running!
-========================================
+  console.log(`Chat agent on http://localhost:${port}
 
-Available endpoints:
-  - GET  /health          - Health check
-  - GET  /graph-types     - List supported graph types
-  - POST /generate        - Generate response (non-streaming)
-  - POST /stream          - Generate response (streaming)
-
-Example request:
-  curl -X POST http://localhost:${port}/generate \\
-    -H "Content-Type: application/json" \\
-    -d '{
-      "requestId": "req-001",
-      "threadId": "thread-001",
-      "userId": "user-001",
-      "agentId": "agent-001",
-      "graphType": "chat-agent",
-      "graphSettings": { "graphType": "chat-agent::1.0.0" },
-      "message": { "content": "Hello! What can you help me with today?" }
-    }'
-
-Streaming example:
-  curl -X POST http://localhost:${port}/stream \\
-    -H "Content-Type: application/json" \\
-    -d '{
-      "requestId": "req-002",
-      "threadId": "thread-001",
-      "userId": "user-001",
-      "agentId": "agent-001",
-      "graphType": "chat-agent",
-      "graphSettings": { "graphType": "chat-agent::1.0.0" },
-      "message": { "content": "Tell me a short story" }
-    }'
-
-Server is running on: http://localhost:${port}
-  `);
+curl -s -X POST http://localhost:${port}/generate \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "requestId": "req-1",
+    "input": { "messages": [{ "role": "user", "content": "Hello! What can you help me with?" }] },
+    "config": { "configurable": { "thread_id": "thread-1", "graphSettings": { "graphType": "global.chat" } } }
+  }'
+`);
 }
 
-bootstrap().catch(console.error);
+main().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

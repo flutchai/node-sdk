@@ -1,15 +1,15 @@
 import { Module } from "@nestjs/common";
 import { UniversalGraphModule } from "@flutchai/flutch-sdk";
-import { BasicGraphBuilder } from "./graph.builder";
+import { BasicGraphBuilder } from "./graph.builder.js";
 
 @Module({
   imports: [
-    // Register the UniversalGraphModule with our graph builder
     UniversalGraphModule.forRoot({
-      // Configure versioning for our basic graph
+      // Requests name the graph as config.configurable.graphSettings.graphType:
+      // "global.basic" (default version) or "global.basic::1.0.0".
       versioning: [
         {
-          baseGraphType: "basic",
+          baseGraphType: "global.basic",
           versions: [
             {
               version: "1.0.0",

@@ -1,102 +1,63 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import {
-  ExternalGraphBuilder,
+  AbstractGraphBuilder,
   IGraphRequestPayload,
 } from "@flutchai/flutch-sdk";
 import {
-  StateGraph,
-  START,
-  END,
   Annotation,
+  BaseCheckpointSaver,
+  END,
   MessagesAnnotation,
+  START,
+  StateGraph,
 } from "@langchain/langgraph";
 import { ChatOpenAI } from "@langchain/openai";
-import { HumanMessage, AIMessage, BaseMessage } from "@langchain/core/messages";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 
-/**
- * Define the state schema for our chat graph
- * Using MessagesAnnotation for automatic message history management
- */
 const ChatState = Annotation.Root({
   ...MessagesAnnotation.spec,
-  // Add any additional state fields here
 });
 
-type ChatStateType = typeof ChatState.State;
+/**
+ * OpenAI when OPENAI_API_KEY is set; otherwise a canned stand-in, so the
+ * example boots and answers without keys.
+ */
+function chatModel(): BaseChatModel {
+  if (process.env.OPENAI_API_KEY) {
+    return new ChatOpenAI({ model: "gpt-4o-mini", temperature: 0.7 });
+  }
+  return new FakeListChatModel({
+    responses: [
+      "OPENAI_API_KEY is not set, so this is a canned reply. Set it in .env for a model answer.",
+    ],
+  });
+}
 
 /**
- * Chat agent builder that uses OpenAI for conversation
+ * A chat agent: one model node over the message history. The SDK keeps the
+ * history per thread_id in its checkpointer (in memory by default; Postgres or
+ * MongoDB through forRoot options), so a follow-up request with the same
+ * thread_id continues the conversation.
  */
 @Injectable()
-export class ChatAgentBuilder extends ExternalGraphBuilder<"1.0.0"> {
+export class ChatAgentBuilder extends AbstractGraphBuilder<"1.0.0"> {
   readonly version = "1.0.0" as const;
 
-  private model: ChatOpenAI;
+  @Inject("CHECKPOINTER")
+  private readonly checkpointer: BaseCheckpointSaver;
 
-  constructor() {
-    super();
-    // Initialize OpenAI model
-    this.model = new ChatOpenAI({
-      modelName: "gpt-4o-mini",
-      temperature: 0.7,
-      streaming: true,
-    });
-  }
+  private readonly model = chatModel();
 
-  async buildGraph(payload: IGraphRequestPayload): Promise<any> {
+  async buildGraph(_payload: IGraphRequestPayload) {
     const model = this.model;
-
-    // Create a chat graph
-    const graph = new StateGraph(ChatState)
-      // Add the chat node that calls the LLM
-      .addNode("chat", async (state: ChatStateType) => {
-        // Call the model with the message history
+    return new StateGraph(ChatState)
+      .addNode("chat", async (state: typeof ChatState.State) => {
         const response = await model.invoke(state.messages);
-
-        // Return the new message to be added to history
         return { messages: [response] };
       })
-      // Connect the nodes
       .addEdge(START, "chat")
-      .addEdge("chat", END);
-
-    // Compile the graph
-    const compiled = graph.compile();
-
-    return compiled;
-  }
-
-  /**
-   * Prepare the configuration for graph execution
-   */
-  async prepareConfig(payload: IGraphRequestPayload): Promise<any> {
-    const baseConfig = await super.prepareConfig(payload);
-
-    // Convert the incoming message to LangChain format
-    const messageContent = payload.message?.content || "";
-    const humanMessage = new HumanMessage(
-      typeof messageContent === "string"
-        ? messageContent
-        : JSON.stringify(messageContent)
-    );
-
-    // You can also add conversation history from context
-    const history: BaseMessage[] = [];
-    if (payload.context?.history) {
-      for (const msg of payload.context.history) {
-        if (msg.role === "user") {
-          history.push(new HumanMessage(msg.content));
-        } else if (msg.role === "assistant") {
-          history.push(new AIMessage(msg.content));
-        }
-      }
-    }
-
-    return {
-      ...baseConfig,
-      input: {
-        messages: [...history, humanMessage],
-      },
-    };
+      .addEdge("chat", END)
+      .compile({ checkpointer: this.checkpointer });
   }
 }

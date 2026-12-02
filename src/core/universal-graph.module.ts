@@ -2,7 +2,7 @@
 import { DynamicModule, Module, Provider, Logger } from "@nestjs/common";
 import { ModuleRef, DiscoveryModule, MetadataScanner } from "@nestjs/core";
 import { ConfigModule, ConfigService } from "@nestjs/config";
-import mongoose, { Connection } from "mongoose";
+import type { Connection } from "mongoose";
 import { MongoDBSaver } from "@langchain/langgraph-checkpoint-mongodb";
 import {
   createMongoClientAdapter,
@@ -27,24 +27,6 @@ import {
   LangGraphEngine,
 } from "../engines";
 import { BuilderRegistryService } from "./builder-registry.service";
-import { Registry } from "prom-client";
-import {
-  CallbackStore,
-  CallbackRegistry,
-  CallbackController,
-  CallbackTokenGuard,
-  SmartCallbackRouter,
-  UniversalCallbackService,
-  registerFinanceExampleCallback,
-  CallbackACL,
-  CallbackAuditor,
-  CallbackMetrics,
-  CallbackRateLimiter,
-  IdempotencyManager,
-  CallbackPatchService,
-  TelegramPatchHandler,
-  WebPatchHandler,
-} from "../callbacks";
 import {
   EndpointRegistry,
   UIEndpointsDiscoveryService,
@@ -103,13 +85,6 @@ export interface UniversalGraphModuleOptions {
   engineType?: GraphEngineType;
   /** Versioning configurations for graphs */
   versioning?: VersioningConfig[];
-  /**
-   * Redis connection URL for the callback system (idempotency, rate limiting, state).
-   * Falls back to REDIS_URL env var.
-   * If neither is provided, an in-memory store is used — fine for single-instance
-   * deployments but not suitable for horizontal scaling.
-   */
-  redis?: { url: string };
   /**
    * Postgres checkpointer — recommended for new projects.
    * Re-uses the same Postgres instance as the rest of the app.
@@ -303,6 +278,7 @@ function buildCheckpointerProviders(
           logger.log(
             `Checkpointer: MongoDB (${redactConnectionString(mongoUri)})`
           );
+          const { default: mongoose } = await import("mongoose");
           await mongoose.connect(mongoUri, { dbName });
           return mongoose.connection;
         },
@@ -394,132 +370,8 @@ export class UniversalGraphModule {
       GraphEngineFactory,
       VersionedGraphService,
       UniversalGraphService,
-      // Callback infrastructure — Redis or in-memory fallback
-      {
-        provide: "REDIS_CLIENT",
-        useFactory: () => {
-          const redisUrl = options.redis?.url ?? process.env.REDIS_URL;
-          if (redisUrl) {
-            const Redis = require("ioredis");
-            const logger = new Logger("UniversalGraphModule");
-            logger.log(
-              `Callbacks: Redis (${redisUrl.replace(/:[^:@]+@/, ":***@")})`
-            );
-            return new Redis(redisUrl);
-          }
-          // In-memory fallback — no external dependencies required
-          const IORedisMock = require("ioredis-mock");
-          new Logger("UniversalGraphModule").warn(
-            "Callbacks: in-memory store (single-instance only). " +
-              "Set redis.url or REDIS_URL for production."
-          );
-          return new IORedisMock();
-        },
-      },
-      {
-        provide: "PROMETHEUS_REGISTRY",
-        useValue: new Registry(),
-      },
-      {
-        provide: CallbackStore,
-        useFactory: (redis: any) => new CallbackStore(redis),
-        inject: ["REDIS_CLIENT"],
-      },
-      {
-        provide: CallbackRegistry,
-        useClass: CallbackRegistry,
-      },
       EndpointRegistry,
       UIEndpointsDiscoveryService,
-      {
-        provide: CallbackACL,
-        useClass: CallbackACL,
-      },
-      {
-        provide: CallbackAuditor,
-        useClass: CallbackAuditor,
-      },
-      {
-        provide: CallbackMetrics,
-        useFactory: (registry: Registry) => new CallbackMetrics(registry),
-        inject: ["PROMETHEUS_REGISTRY"],
-      },
-      {
-        provide: CallbackRateLimiter,
-        useFactory: (redis: any) => new CallbackRateLimiter(redis),
-        inject: ["REDIS_CLIENT"],
-      },
-      {
-        provide: IdempotencyManager,
-        useFactory: (redis: any) => new IdempotencyManager(redis),
-        inject: ["REDIS_CLIENT"],
-      },
-      {
-        provide: TelegramPatchHandler,
-        useClass: TelegramPatchHandler,
-      },
-      {
-        provide: WebPatchHandler,
-        useClass: WebPatchHandler,
-      },
-      {
-        provide: CallbackPatchService,
-        useFactory: (telegram: TelegramPatchHandler, web: WebPatchHandler) =>
-          new CallbackPatchService(telegram, web),
-        inject: [TelegramPatchHandler, WebPatchHandler],
-      },
-      {
-        provide: SmartCallbackRouter,
-        useFactory: (
-          registry: CallbackRegistry,
-          store: CallbackStore,
-          acl: CallbackACL,
-          auditor: CallbackAuditor,
-          metrics: CallbackMetrics,
-          rateLimiter: CallbackRateLimiter,
-          idempotencyManager: IdempotencyManager,
-          patchService: CallbackPatchService
-        ) =>
-          new SmartCallbackRouter(
-            registry,
-            store,
-            acl,
-            auditor,
-            metrics,
-            rateLimiter,
-            idempotencyManager,
-            patchService
-          ),
-        inject: [
-          CallbackRegistry,
-          CallbackStore,
-          CallbackACL,
-          CallbackAuditor,
-          CallbackMetrics,
-          CallbackRateLimiter,
-          IdempotencyManager,
-          CallbackPatchService,
-        ],
-      },
-      {
-        provide: UniversalCallbackService,
-        useFactory: (store: CallbackStore, router: SmartCallbackRouter) =>
-          new UniversalCallbackService(store, router),
-        inject: [CallbackStore, SmartCallbackRouter],
-      },
-      {
-        provide: CallbackTokenGuard,
-        useFactory: (store: CallbackStore, acl: CallbackACL) =>
-          new CallbackTokenGuard(store, acl),
-        inject: [CallbackStore, CallbackACL],
-      },
-      {
-        provide: "CALLBACK_EXAMPLE_REGISTRATION",
-        useFactory: (registry: CallbackRegistry) => {
-          registerFinanceExampleCallback(registry);
-        },
-        inject: [CallbackRegistry],
-      },
       // ── Checkpointer ────────────────────────────────────────────────────
       // Priority: postgres > mongodb > memory (in-process, no persistence)
       ...buildCheckpointerProviders(options),
@@ -620,7 +472,7 @@ export class UniversalGraphModule {
       global: true,
       module: UniversalGraphModule,
       imports: [ConfigModule.forRoot({ isGlobal: true }), DiscoveryModule],
-      controllers: [GraphController, CallbackController, UIDispatchController],
+      controllers: [GraphController, UIDispatchController],
       providers,
       exports: [
         "GRAPH_SERVICE",
@@ -629,9 +481,6 @@ export class UniversalGraphModule {
         UniversalGraphService,
         BuilderRegistryService,
         VersionedGraphService,
-        UniversalCallbackService,
-        CallbackStore,
-        CallbackRegistry,
         EndpointRegistry,
         UIEndpointsDiscoveryService,
       ],
