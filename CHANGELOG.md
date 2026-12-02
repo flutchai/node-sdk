@@ -5,13 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.21] - 2026-12-02
 
 ### Added
 
 - `offloadLargeResults`: big tool results out of the model's context. A long list of records is saved as a table (Flutch data service when the run has a tool-context token, else local `@flutchai/datasets`), the model gets columns, row count and 5 rows plus `dataset_query`; other long results are cut keeping start and end. `createResultOffloader`, `withResultOffload`, `offloadedThisRun`, and the `offloadLargeResults` option of `executeToolWithAttachments`.
-
-## [0.7.21] - 2026-11-30
+- Research with subagents: `runResearch` and `createResearchTool` — planner, collector subagents in parallel with the agent's own tools, reviewer with follow-up tasks, writer; budgets per run (USD, tokens, time), collectors at once and in all, review rounds, a model per stage; partial result with `stopped` at a limit; a cost event per stage and subagent.
+- `runResearch` holds the estimated input of model calls under way against the budget (parallel collectors no longer overspend it), tags stage calls `nostream` (planner, collector, reviewer and writer text stays out of the reply stream) and takes `queryTools` for the collectors to read offloaded results.
 
 ### Fixed
 

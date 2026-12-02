@@ -9,7 +9,7 @@ You write a LangGraph.js graph in a Nest provider. The SDK serves it from your N
 
 ## Run it with customers
 
-Your graph runs on the SDK; Flutch connects it to Instagram DMs and comments, Telegram and web chat, keeps a contact card for every person and hands the chat to your team when a person is needed. Start from a ready graph with the [Quick Start](https://flutch.ai/docs/quick-start?utm_source=sdk-readme&utm_medium=readme&utm_content=quick-start) and a $5 starting credit, or bring your own SDK graph service and we connect it with you: [flutch.ai](https://flutch.ai/?utm_source=sdk-readme&utm_medium=readme&utm_content=home).
+Your graph runs on the SDK; Flutch connects it to Instagram DMs and comments, Telegram and web chat, keeps a contact card for every person and hands the chat to your team when a person is needed. Start from a ready graph with the [Quick Start](https://flutch.ai/docs/quick-start?utm_source=sdk-readme&utm_medium=readme&utm_content=quick-start) and a $5 starting credit, or run your own SDK service and connect it as a «Your own code» agent over a signed webhook: [guide](https://flutch.ai/docs/own-code-webhook?utm_source=sdk-readme&utm_medium=readme&utm_content=own-code-webhook).
 
 ## What works standalone
 
@@ -238,6 +238,35 @@ const { toolMessage } = await executeToolWithAttachments({
 ```
 
 Where the table lives: on the Flutch data service when the run carries a Flutch tool-context token (`configurable.toolContextToken`; set `FLUTCH_DATA_SERVICE_URL`), as a scratch table of that run, readable only by it and gone a day after its last read; else locally with `@flutchai/datasets` when it is installed. With neither, long results are only cut. Defaults: results over 2,500 characters with at least 3 records become tables (`wholeChars`, `minRows`, `previewRows`); other results are cut at 20,000 characters (`maxChars`); `tools` limits it to named tools; `enabled: false` turns it off.
+
+### Research with subagents
+
+`runResearch` (or `createResearchTool` for an agent) plans a question, sends collector subagents in parallel with the agent's own tools, reviews what they found (follow-up tasks if something is missing) and writes the answer. Code holds the limits: money and tokens of the whole run, collectors at once and in all, review rounds, tool steps of one collector, time. A limit reached stops new work; the writer has its own reserve to write up what was collected, and when even that is spent the notes come back as they are, with `stopped` saying why.
+
+```typescript
+import { createResearchTool } from "@flutchai/flutch-sdk";
+
+const research = createResearchTool({
+  models: {
+    planner: sonnet,
+    collector: haiku,
+    reviewer: sonnet,
+    writer: sonnet,
+  },
+  tools: [...mcpTools, ...datasetTools],
+  budget: { usd: 1, tokens: 400_000, timeLimitMs: 5 * 60_000 },
+  limits: { maxCollectors: 6, maxParallel: 3, reviewRounds: 1 },
+  pricing: {
+    collector: { input: 1, output: 5 },
+    writer: { input: 3, output: 15 },
+  },
+  onEvent: e => console.log(e.stage, e.id, e.status, e.usd),
+});
+```
+
+Every stage and every collector reports its cost and tokens through `onEvent` and as a `research` custom event of the calling run, so the trace shows where the money went. Tools that report `usage_metadata.total_cost` count toward the budget. Without `pricing` only tokens are counted.
+
+While a model call runs, its estimated input is held against the budget, so parallel collectors do not all start on the same headroom. Stage calls are tagged `nostream`: their drafts stay out of the reply the user sees. When the agent's tools save big results as tables (`withResultOffload`), pass `queryTools: offloader.queryTools()` so the collectors read those tables with SQL instead of guessing from the preview rows.
 
 ## Development
 
