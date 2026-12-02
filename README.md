@@ -233,6 +233,8 @@ const research = createResearchTool({
 
 Every stage and every collector reports its cost and tokens through `onEvent` and as a `research` custom event of the calling run, so the trace shows where the money went. Tools that report `usage_metadata.total_cost` count toward the budget. Without `pricing` only tokens are counted.
 
+While a model call runs, its estimated input is held against the budget, so parallel collectors do not all start on the same headroom. Stage calls are tagged `nostream`: their drafts stay out of the reply the user sees. When the agent's tools save big results as tables (`withResultOffload`), pass `queryTools: offloader.queryTools()` so the collectors read those tables with SQL instead of guessing from the preview rows.
+
 ## Development
 
 ```bash

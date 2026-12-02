@@ -30,6 +30,7 @@ import {
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import type { StructuredToolInterface } from "@langchain/core/tools";
+import { NO_STREAM_TAG } from "../messages/auto-compact";
 import { dispatchCustomEvent } from "@langchain/core/callbacks/dispatch";
 import { z } from "zod";
 
@@ -96,6 +97,12 @@ export interface ResearchOptions {
       >);
   /** The agent's own tools the collectors use. */
   tools?: StructuredToolInterface[];
+  /**
+   * Tools that read what `tools` saved out of the context, e.g. `offloader.queryTools()` when they are wrapped with
+   * `withResultOffload`: given to every collector, so a big result kept as a table is read with SQL, not guessed from
+   * its preview rows.
+   */
+  queryTools?: StructuredToolInterface[];
   /** Runs a collector's tool call when the tools are not LangChain tools here (the model already has them bound). */
   executeTool?: ResearchToolExecutor;
   budget?: ResearchBudget;
@@ -157,6 +164,9 @@ const DEFAULT_LIMITS: Required<ResearchLimits> = {
 class Meter {
   usd = 0;
   tokens = 0;
+  /** Estimated input of the model calls under way: parallel collectors must not all start on the same headroom. */
+  pendingUsd = 0;
+  pendingTokens = 0;
   readonly started = Date.now();
   constructor(
     private readonly budget: ResearchBudget,
@@ -167,15 +177,22 @@ class Meter {
     return stage === "writer" ? 1 : 1 - (this.budget.writerReserve ?? 0.15);
   }
 
-  /** Why no more work of this stage may start, or null. */
-  over(stage: ResearchStage): ResearchStopped | null {
+  /** Why no more work of this stage may start (`next`: the estimate of the call about to start), or null. */
+  over(
+    stage: ResearchStage,
+    next: { usd: number; tokens: number } = { usd: 0, tokens: 0 }
+  ): ResearchStopped | null {
     if (this.signal?.aborted) return new ResearchStopped("cancelled");
     const share = this.share(stage);
-    if (this.budget.usd !== undefined && this.usd >= this.budget.usd * share)
+    if (
+      this.budget.usd !== undefined &&
+      this.usd + this.pendingUsd + next.usd >= this.budget.usd * share
+    )
       return new ResearchStopped("budget_usd");
     if (
       this.budget.tokens !== undefined &&
-      this.tokens >= this.budget.tokens * share
+      this.tokens + this.pendingTokens + next.tokens >=
+        this.budget.tokens * share
     )
       return new ResearchStopped("budget_tokens");
     if (
@@ -187,8 +204,8 @@ class Meter {
     return null;
   }
 
-  check(stage: ResearchStage): void {
-    const stop = this.over(stage);
+  check(stage: ResearchStage, next?: { usd: number; tokens: number }): void {
+    const stop = this.over(stage, next);
     if (stop) throw stop;
   }
 }
@@ -267,11 +284,29 @@ async function invoke(
   messages: BaseMessage[],
   tally: Call
 ): Promise<AIMessage> {
-  meter.check(stage);
-  const reply = (await model.invoke(messages, {
-    runName: `research.${stage}`,
-    ...(options.config?.signal ? { signal: options.config.signal } : {}),
-  })) as AIMessage;
+  // The call's input, estimated from its text (about 3 characters a token), is
+  // held on the meter while it runs.
+  const chars = messages.reduce((n, m) => n + textOf(m).length, 0);
+  const estimate = {
+    tokens: Math.ceil(chars / 3),
+    usd: priceOf(options, stage, Math.ceil(chars / 3), 0),
+  };
+  meter.check(stage, estimate);
+  meter.pendingUsd += estimate.usd;
+  meter.pendingTokens += estimate.tokens;
+  let reply: AIMessage;
+  try {
+    // Traced like any model call, but kept out of the reply's text stream:
+    // the agent's model answers from the report, not the stages' drafts.
+    reply = (await model.invoke(messages, {
+      runName: `research.${stage}`,
+      tags: [NO_STREAM_TAG],
+      ...(options.config?.signal ? { signal: options.config.signal } : {}),
+    })) as AIMessage;
+  } finally {
+    meter.pendingUsd -= estimate.usd;
+    meter.pendingTokens -= estimate.tokens;
+  }
   const usage = reply.usage_metadata as
     | { input_tokens?: number; output_tokens?: number }
     | undefined;
@@ -392,11 +427,17 @@ async function collect(
   const tally = { usd: 0, tokens: 0 };
   const started = Date.now();
   let toolCalls = 0;
-  const byName = new Map((options.tools ?? []).map(t => [t.name, t]));
+  const byName = new Map(
+    [...(options.tools ?? []), ...(options.queryTools ?? [])].map(t => [
+      t.name,
+      t,
+    ])
+  );
+  const tools = [...byName.values()];
   const base = modelFor(options, "collector");
   const model =
-    options.tools?.length && base.bindTools
-      ? (base.bindTools(options.tools) as unknown as ResearchModel)
+    tools.length && base.bindTools
+      ? (base.bindTools(tools) as unknown as ResearchModel)
       : base;
   const messages: BaseMessage[] = [
     new SystemMessage(COLLECTOR(options.instructions)),

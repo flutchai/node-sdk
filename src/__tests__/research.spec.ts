@@ -1,4 +1,8 @@
-import { AIMessage, BaseMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  AIMessageChunk,
+  BaseMessage,
+} from "@langchain/core/messages";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import {
@@ -243,5 +247,131 @@ describe("runResearch", () => {
     expect(jsonIn('```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(jsonIn('Plan: {"a":2} done')).toEqual({ a: 2 });
     expect(jsonIn("no json")).toBeUndefined();
+  });
+});
+
+/** A model whose collectors answer after a pause, so parallel ones overlap; every call costs 1 000 tokens. */
+function slowModel() {
+  const collectorPrompts: number[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const spent = { input_tokens: 900, output_tokens: 100, total_tokens: 1000 };
+  const model = {
+    invoke: jest.fn(async (messages: BaseMessage[], _options?: unknown) => {
+      const system = String(messages[0].content);
+      if (system.startsWith("You plan"))
+        return new AIMessageChunk({
+          content:
+            '{"tasks":[{"id":"t1","question":"a"},{"id":"t2","question":"b"},{"id":"t3","question":"c"}]}',
+          usage_metadata: spent,
+        });
+      if (
+        system.startsWith("You review") ||
+        system.startsWith("Write the answer")
+      )
+        return new AIMessageChunk({ content: "REPORT", usage_metadata: spent });
+      collectorPrompts.push(
+        messages.reduce((n, m) => n + String(m.content).length, 0)
+      );
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      inFlight--;
+      return new AIMessageChunk({
+        content: "FINDINGS: x",
+        usage_metadata: spent,
+      });
+    }),
+  };
+  return { model, collectorPrompts, maxInFlight: () => maxInFlight };
+}
+
+describe("runResearch budget and stream", () => {
+  it("does not start parallel collectors on headroom that only one of them fits", async () => {
+    // A first run with room for everything gives the size of a collector's prompt.
+    const probe = slowModel();
+    await runResearch("Why?", {
+      models: probe.model,
+      executeTool: async () => ({ content: "fact" }),
+      limits: { maxParallel: 3, reviewRounds: 0 },
+    });
+    expect(probe.maxInFlight()).toBe(3);
+    const estimate = Math.ceil(probe.collectorPrompts[0] / 3);
+
+    // After the planner's 1 000 tokens one more collector fits, two do not.
+    const tokens = Math.ceil((1_000 + estimate * 1.5) / 0.85);
+    const tight = slowModel();
+    const result = await runResearch("Why?", {
+      models: tight.model,
+      executeTool: async () => ({ content: "fact" }),
+      budget: { tokens },
+      limits: { maxParallel: 3, reviewRounds: 0 },
+    });
+    expect(tight.maxInFlight()).toBe(1);
+    expect(result.stopped).toBe("budget_tokens");
+    expect(result.tokens).toBeLessThanOrEqual(tokens + 1_000);
+  });
+
+  it("tags every stage's model call so its text stays out of the reply stream", async () => {
+    const run = slowModel();
+    await runResearch("Why?", {
+      models: run.model,
+      executeTool: async () => ({ content: "fact" }),
+      limits: { maxParallel: 1, maxCollectors: 1, reviewRounds: 0 },
+    });
+    expect(run.model.invoke.mock.calls.length).toBeGreaterThan(2);
+    for (const call of run.model.invoke.mock.calls)
+      expect((call[1] as { tags?: string[] })?.tags).toContain("nostream");
+  });
+
+  it("gives collectors the query tools that read offloaded results", async () => {
+    const bound: string[][] = [];
+    let queried = "";
+    const datasetQuery = new DynamicStructuredTool({
+      name: "dataset_query",
+      description: "SQL over an offloaded table",
+      schema: z.object({ sql: z.string() }),
+      func: async ({ sql }) => {
+        queried = sql;
+        return "83 rows";
+      },
+    });
+    let step = 0;
+    const model: ResearchModel = {
+      bindTools: ((tools: { name: string }[]) => {
+        bound.push(tools.map(t => t.name));
+        return model;
+      }) as any,
+      invoke: (async (messages: BaseMessage[]) => {
+        const system = String(messages[0].content);
+        if (system.startsWith("You plan"))
+          return new AIMessage({
+            content: '{"tasks":[{"id":"t1","question":"count"}]}',
+          });
+        if (system.startsWith("Write the answer"))
+          return new AIMessage({ content: "REPORT" });
+        if (step++ === 0)
+          return new AIMessage({
+            content: "",
+            tool_calls: [
+              {
+                id: "q1",
+                name: "dataset_query",
+                args: { sql: "SELECT count(*) FROM t" },
+              },
+            ],
+          });
+        return new AIMessage({ content: "FINDINGS: 83" });
+      }) as any,
+    };
+    const result = await runResearch("How many?", {
+      models: model,
+      tools: [lookup],
+      queryTools: [datasetQuery],
+      limits: { reviewRounds: 0 },
+    });
+    expect(bound[0]).toEqual(["lookup", "dataset_query"]);
+    expect(queried).toBe("SELECT count(*) FROM t");
+    expect(result.tasks[0].toolCalls).toBe(1);
   });
 });
