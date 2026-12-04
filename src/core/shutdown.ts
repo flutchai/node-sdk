@@ -86,13 +86,11 @@ export class ActiveRuns {
         return next();
       if (this.stopping) {
         res.setHeader("Retry-After", "5");
-        res
-          .status(503)
-          .json({
-            success: false,
-            error:
-              "the graph service is stopping: send the run to another instance",
-          });
+        res.status(503).json({
+          success: false,
+          error:
+            "the graph service is stopping: send the run to another instance",
+        });
         return;
       }
       const end = this.begin();
