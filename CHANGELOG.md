@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-04
+
+### Added
+
+- **Graceful stop in `bootstrap()`** (on by default). On SIGTERM / SIGINT a graph service refuses new runs with 503 (`Retry-After: 5`), waits for the runs in progress — `POST /generate`, `/stream`, `/callback`, `/api/graph/ui/dispatch` and work registered with `activeRuns.track()` — up to `shutdown.drainMs` (or `GRAPH_SHUTDOWN_DRAIN_MS`, default 15000), closes the app (module destroy hooks) and exits with 0. Health checks, reads and `/cancel/:requestId` are served to the end. Before, a service started with `bootstrap()` ignored SIGTERM as PID 1 in a container and was killed at the end of the grace period, mid-answer. `shutdown: false` leaves signals to the caller.
+- `ActiveRuns`, `activeRuns` and `stopOnSignals(app, { drainMs, runs })` are exported for services that start Nest themselves.
+
+### Changed
+
+- `FileBasedDiscovery` (development only) no longer exits the process on SIGTERM / SIGINT when `bootstrap()` handles the stop (`exitOnSignal`); it still unregisters on exit.
+
 ## [0.7.21] - 2026-12-02
 
 ### Added
