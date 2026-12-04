@@ -22,6 +22,8 @@ interface ServiceRegistration {
 export class FileBasedDiscovery implements ServiceDiscoveryProvider {
   private readonly logger = new Logger(FileBasedDiscovery.name);
   private readonly servicesDir: string;
+  /** Exit on SIGINT / SIGTERM after unregistering; off when the app stops itself (bootstrap's graceful stop). */
+  exitOnSignal = true;
 
   constructor() {
     this.servicesDir = path.join(os.homedir(), ".flutch", "services");
@@ -64,14 +66,16 @@ export class FileBasedDiscovery implements ServiceDiscoveryProvider {
 
       // Automatic cleanup on process exit
       process.on("exit", () => this.unregisterService(name));
-      process.on("SIGINT", () => {
-        this.unregisterService(name);
-        process.exit(0);
-      });
-      process.on("SIGTERM", () => {
-        this.unregisterService(name);
-        process.exit(0);
-      });
+      if (this.exitOnSignal) {
+        process.on("SIGINT", () => {
+          this.unregisterService(name);
+          process.exit(0);
+        });
+        process.on("SIGTERM", () => {
+          this.unregisterService(name);
+          process.exit(0);
+        });
+      }
     } catch (error) {
       this.logger.error(`Failed to register service ${name}: ${error.message}`);
     }

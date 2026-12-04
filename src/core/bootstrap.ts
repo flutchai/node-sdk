@@ -5,6 +5,7 @@ import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import * as net from "net";
 import * as fs from "fs";
 import * as path from "path";
+import { activeRuns, stopOnSignals } from "./shutdown";
 
 /**
  * Check port availability
@@ -46,7 +47,8 @@ async function registerWithServiceDiscovery(
   AppModule: any,
   port: number,
   logger: Logger,
-  app?: any
+  app?: any,
+  handlesSignals = false
 ): Promise<void> {
   try {
     logger.debug(
@@ -61,6 +63,8 @@ async function registerWithServiceDiscovery(
       "[SERVICE_DISCOVERY] FileBasedDiscovery imported successfully"
     );
     const discovery = new FileBasedDiscovery();
+    // The process's own stop (stopOnSignals) exits; the exit hook unregisters.
+    discovery.exitOnSignal = !handlesSignals;
     logger.debug("[SERVICE_DISCOVERY] FileBasedDiscovery instance created");
 
     // Derive service name from module name
@@ -174,15 +178,42 @@ async function registerWithServiceDiscovery(
   }
 }
 
+export interface GraphShutdownOptions {
+  /**
+   * How long a stopping instance waits for the runs in progress (graph requests and work registered with
+   * `activeRuns.track`) before closing. Keep it below the pod's termination grace period minus its preStop pause.
+   * Default: GRAPH_SHUTDOWN_DRAIN_MS, or 15000 (fits the default 30 s grace with a 10 s preStop).
+   */
+  drainMs?: number;
+}
+
+export interface BootstrapOptions {
+  port?: number;
+  globalPrefix?: string;
+  bodyLimit?: string;
+  /**
+   * Graceful stop on SIGTERM / SIGINT (on by default): new runs get 503, the runs in progress finish up to `drainMs`,
+   * the app closes (module destroy hooks) and the process exits with 0. `false` leaves signals to the caller.
+   */
+  shutdown?: GraphShutdownOptions | false;
+}
+
+function shutdownDrainMs(options: GraphShutdownOptions): number {
+  if (options.drainMs !== undefined) return options.drainMs;
+  const fromEnv = parseInt(process.env.GRAPH_SHUTDOWN_DRAIN_MS || "", 10);
+  return Number.isFinite(fromEnv) && fromEnv >= 0 ? fromEnv : 15_000;
+}
+
 /**
  * Bootstrap function for graph microservices
  */
 export async function bootstrap(
   AppModule: any,
-  options: { port?: number; globalPrefix?: string; bodyLimit?: string } = {}
+  options: BootstrapOptions = {}
 ) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const logger = new Logger("Bootstrap");
+  const shutdown = options.shutdown === false ? false : options.shutdown || {};
 
   // A graph's request carries another agent's whole task — fact sheets, the
   // rows of their tables, a skill's text — and Nest's default limit of 100 KB
@@ -206,6 +237,9 @@ export async function bootstrap(
   if (globalPrefix) {
     app.setGlobalPrefix(globalPrefix);
   }
+
+  // Count graph runs (and refuse new ones while stopping) ahead of the routes.
+  if (shutdown) app.use(activeRuns.middleware(globalPrefix));
 
   // Global validation pipe
   app.useGlobalPipes(
@@ -236,6 +270,8 @@ export async function bootstrap(
   // Start the server
   await app.listen(port);
 
+  if (shutdown) stopOnSignals(app, { drainMs: shutdownDrainMs(shutdown) });
+
   const baseUrl = globalPrefix
     ? `http://localhost:${port}/${globalPrefix}`
     : `http://localhost:${port}`;
@@ -247,7 +283,13 @@ export async function bootstrap(
     logger.debug(
       `Attempting service discovery registration (NODE_ENV: ${process.env.NODE_ENV || "undefined"})`
     );
-    await registerWithServiceDiscovery(AppModule, port, logger, app);
+    await registerWithServiceDiscovery(
+      AppModule,
+      port,
+      logger,
+      app,
+      shutdown !== false
+    );
   } else {
     logger.debug(
       `Skipping service discovery registration (NODE_ENV: ${process.env.NODE_ENV})`

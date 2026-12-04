@@ -147,6 +147,10 @@ data: {"requestId":"req-1","text":"Hello","attachments":[],"metadata":{},"reason
 
 A model call tagged `nostream` stays off the stream. `createStaticMessage(text, config)` sends a fixed text to the stream from a node and returns it as an AI message.
 
+## Stopping
+
+`bootstrap()` stops gracefully: on SIGTERM it answers new runs with 503, lets the runs in progress finish (up to `shutdown.drainMs`, env `GRAPH_SHUTDOWN_DRAIN_MS`, default 15 s), closes the app and exits with 0 — also as PID 1 in a container, where Node ignores SIGTERM by default. Keep the bound below the pod's `terminationGracePeriodSeconds` minus its preStop pause. Background work that outlives its request can be counted with `activeRuns.track(promise)`. `bootstrap(AppModule, { shutdown: false })` turns it off; a service that creates the Nest app itself can call `stopOnSignals(app, { drainMs })` and mount `activeRuns.middleware()`.
+
 ## Examples
 
 Each example in [`examples/`](./examples) installs and starts on its own. Without API keys the model calls answer with a canned reply, so you can run every one before adding a key.
