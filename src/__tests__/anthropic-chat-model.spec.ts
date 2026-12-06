@@ -45,4 +45,35 @@ describe("FlutchChatAnthropic request body", () => {
     expect(params.model).toBe("claude-sonnet-5-5");
     expect(params.max_tokens).toBe(1024);
   });
+
+  it("sends the constructor's cache_control in the request", () => {
+    const model = new FlutchChatAnthropic({
+      ...base,
+      cache_control: { type: "ephemeral", ttl: "5m" },
+    } as ConstructorParameters<typeof FlutchChatAnthropic>[0]);
+
+    expect(model.invocationParams().cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "5m",
+    });
+  });
+
+  it("lets a call's cache_control win over the constructor's", () => {
+    const model = new FlutchChatAnthropic({
+      ...base,
+      cache_control: { type: "ephemeral", ttl: "5m" },
+    } as ConstructorParameters<typeof FlutchChatAnthropic>[0]);
+
+    const params = model.invocationParams({
+      cache_control: { type: "ephemeral", ttl: "1h" },
+    } as Parameters<FlutchChatAnthropic["invocationParams"]>[0]);
+
+    expect(params.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+  });
+
+  it("sends no cache_control when none was configured", () => {
+    const model = new FlutchChatAnthropic(base);
+
+    expect(model.invocationParams().cache_control).toBeUndefined();
+  });
 });
