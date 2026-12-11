@@ -51,7 +51,6 @@ import { ChatCohere } from "@langchain/cohere";
 import { CohereRerank } from "@langchain/cohere";
 import { CohereClient } from "cohere-ai";
 import { VoyageAIRerank } from "./rerankers/voyageai-rerank";
-import { ChatMistralAI } from "@langchain/mistralai";
 
 import { ModelProvider, ModelType } from "./enums";
 import {
@@ -358,13 +357,16 @@ export class ModelInitializer implements IModelInitializer {
           });
     },
 
-    [ModelProvider.MISTRAL]: ({
+    // Loaded on use: the Mistral client ships only as ESM, which CommonJS
+    // consumers' test runners (jest) cannot load at import time.
+    [ModelProvider.MISTRAL]: async ({
       modelName,
       defaultTemperature,
       defaultMaxTokens,
       apiToken,
       baseURL,
     }) => {
+      const { ChatMistralAI } = await import("@langchain/mistralai");
       const routerURL = resolveRouterURL(baseURL);
       return new ChatMistralAI({
         model: modelName,
@@ -549,7 +551,7 @@ export class ModelInitializer implements IModelInitializer {
       throw new Error(`Chat models not supported for provider: ${provider}`);
     }
 
-    const model = creator(modelConfig);
+    const model = await creator(modelConfig);
 
     model.metadata = {
       ...model.metadata,
@@ -681,7 +683,7 @@ export class ModelInitializer implements IModelInitializer {
           `Chat models not supported for provider: ${modelConfig.provider}`
         );
       }
-      model = creator(finalConfig, promptCacheControl);
+      model = await creator(finalConfig, promptCacheControl);
     }
 
     model.metadata = {
