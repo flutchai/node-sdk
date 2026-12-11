@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-11
+
+### Added
+
+- **Thread fork: `POST /threads/fork` and `forkThread(saver, options)`.** Copies a thread's state into a new thread, so a conversation goes on from where another one stopped and the source stays as it was. Body: `sourceThreadId`, `targetThreadId`, optional `checkpointId` (fork from that checkpoint instead of the latest), `channels` (the state channels to carry over; all by default), `messages` (`"all"` by default; `"conversation"` keeps the user's messages and the agent's text, without tool calls, tool results, system messages or reasoning, and carries only the history unless asked for more), `messagesChannel` (default `messages`), `graphType` (the source graph, whose hooks the fork follows).
+- **`AbstractGraphBuilder.threadFork()`**: a graph that adds its own lines to user messages (context, the contact's memory) or keeps notes to the model as user messages returns `clientMessage` to give a "conversation" fork only what the client wrote, and `channels` to carry more than the history; null refuses forks (422 `NOT_SUPPORTED`). Works on the checkpointer without building the graph. Answers 404 `SOURCE_NOT_FOUND`, 409 `TARGET_EXISTS` or `RUN_IN_PROGRESS` (the source is mid-run or waiting on an interrupt), 400 `UNKNOWN_CHANNEL` / `INVALID_REQUEST`, 422 `DELTA_CHANNEL` (a channel kept as deltas), 501 when the service has no checkpointer.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
