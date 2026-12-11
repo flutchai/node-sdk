@@ -1,6 +1,6 @@
 {
   "name": "@flutchai/flutch-sdk",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "type": "module",
   "description": "LangGraph.js inside your NestJS app: a graph becomes a service with REST and SSE endpoints, checkpointers and graph versions",
   "main": "./dist/index.cjs",

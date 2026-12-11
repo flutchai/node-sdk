@@ -87,7 +87,7 @@ export type ChatModelCreator = (
    * support caching. Only providers that can express it act on it.
    */
   promptCacheControl?: PromptCacheControl
-) => BaseChatModel;
+) => BaseChatModel | Promise<BaseChatModel>;
 export type RerankModelCreator = (
   config: ModelConfigWithTokenAndType
 ) => BaseDocumentCompressor;
