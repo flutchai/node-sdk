@@ -10,6 +10,7 @@ import type {
   IGraphService,
 } from ".";
 import type { ThreadCompactionHooks } from "./thread-compaction";
+import type { ThreadForkHooks } from "./thread-fork";
 import { EndpointRegistry } from "../agent-ui";
 import { isValidSemver } from "./graph.logic";
 
@@ -273,6 +274,16 @@ export abstract class AbstractGraphBuilder<V extends string = string> {
   threadCompaction(
     _payload: IGraphRequestPayload
   ): ThreadCompactionHooks | null {
+    return {};
+  }
+
+  /**
+   * The graph's part in a thread fork (`POST /threads/fork` with its graphType): what of a user message the client
+   * wrote, and which channels a "conversation" fork carries. Override when the graph adds its own lines to user
+   * messages (context, the contact's memory) or keeps its notes to the model as user messages; return null when
+   * its threads cannot be forked.
+   */
+  threadFork(): ThreadForkHooks | null {
     return {};
   }
 

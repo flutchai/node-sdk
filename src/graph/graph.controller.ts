@@ -12,6 +12,7 @@ import {
   Logger,
   Query,
   Param,
+  Optional,
 } from "@nestjs/common";
 import type { Response } from "express";
 import {
@@ -27,6 +28,30 @@ import type {
   IGraphService,
 } from "./graph-service.interface";
 import { BuilderRegistryService } from "../core/builder-registry.service";
+import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
+import {
+  forkThread,
+  ThreadForkError,
+  type ForkThreadOptions,
+  type ForkThreadResult,
+  type ThreadForkHooks,
+  type ThreadForkErrorCode,
+} from "./thread-fork";
+
+/** A fork request: the fork's options and the source thread's graph, whose hooks the fork follows. */
+export type ForkThreadRequest = Omit<ForkThreadOptions, "hooks"> & {
+  graphType?: string;
+};
+
+const FORK_ERROR_STATUS: Record<ThreadForkErrorCode, HttpStatus> = {
+  NOT_SUPPORTED: HttpStatus.UNPROCESSABLE_ENTITY,
+  SOURCE_NOT_FOUND: HttpStatus.NOT_FOUND,
+  TARGET_EXISTS: HttpStatus.CONFLICT,
+  RUN_IN_PROGRESS: HttpStatus.CONFLICT,
+  UNKNOWN_CHANNEL: HttpStatus.BAD_REQUEST,
+  DELTA_CHANNEL: HttpStatus.UNPROCESSABLE_ENTITY,
+  INVALID_REQUEST: HttpStatus.BAD_REQUEST,
+};
 
 /**
  * Unified controller for Graph API
@@ -41,7 +66,10 @@ export class GraphController {
     @Inject("GRAPH_SERVICE")
     protected readonly graphService: IGraphService,
     @Inject(BuilderRegistryService)
-    private readonly builderRegistry: BuilderRegistryService
+    private readonly builderRegistry: BuilderRegistryService,
+    @Optional()
+    @Inject("CHECKPOINTER")
+    private readonly checkpointer?: BaseCheckpointSaver
   ) {}
 
   // ========== Core Graph Operations ==========
@@ -225,6 +253,63 @@ export class GraphController {
         HttpStatus.INTERNAL_SERVER_ERROR
       );
     }
+  }
+
+  @Post("threads/fork")
+  @ApiOperation({
+    summary:
+      "Copy a thread's state into a new thread, so a conversation goes on from where another one stopped",
+  })
+  @ApiResponse({ status: 201, description: "The fork was created" })
+  @ApiResponse({ status: 404, description: "SOURCE_NOT_FOUND" })
+  @ApiResponse({
+    status: 409,
+    description: "TARGET_EXISTS, or RUN_IN_PROGRESS on the source",
+  })
+  async forkThread(@Body() body: ForkThreadRequest): Promise<ForkThreadResult> {
+    if (!this.checkpointer) {
+      throw new HttpException(
+        { code: "NO_CHECKPOINTER", message: "This service keeps no threads" },
+        HttpStatus.NOT_IMPLEMENTED
+      );
+    }
+    try {
+      const { graphType, ...options } = body ?? ({} as ForkThreadRequest);
+      return await forkThread(this.checkpointer, {
+        ...options,
+        hooks: this.forkHooksOf(graphType),
+      });
+    } catch (error) {
+      if (error instanceof ThreadForkError) {
+        throw new HttpException(
+          { code: error.code, message: error.message },
+          FORK_ERROR_STATUS[error.code]
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** The hooks of the source thread's graph; none when the request names no graph. */
+  private forkHooksOf(graphType?: string): ThreadForkHooks | undefined {
+    if (!graphType) return undefined;
+    const builder = this.builderRegistry
+      .getBuilders()
+      .find(b => b.graphType === graphType);
+    if (!builder) {
+      throw new ThreadForkError(
+        "INVALID_REQUEST",
+        `This service has no graph ${graphType}`
+      );
+    }
+    const hooks = builder.threadFork();
+    if (!hooks) {
+      throw new ThreadForkError(
+        "NOT_SUPPORTED",
+        `Threads of ${graphType} cannot be forked`
+      );
+    }
+    return hooks;
   }
 
   // ========== Graph Registry ==========
