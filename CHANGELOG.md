@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] - 2026-12-19
+
+### Fixed
+
+- **Prompt caching on the Anthropic path (router) never took effect.** The SDK gave `cache_control` to the `ChatAnthropic` constructor, but `@langchain/anthropic` reads it only from call options (with or without bound tools), so every request went out without a cache mark and the whole prompt was billed as fresh input on each model call. `FlutchChatAnthropic` now puts the constructor's `cache_control` into every request; a call's own `cache_control` still wins.
+
 ## [0.9.1] - 2026-12-11
 
 ### Fixed
